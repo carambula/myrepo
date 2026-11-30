@@ -91,15 +91,25 @@ public enum EdgeSwipeToDismiss {
         case bottomOverscroll
     }
 
+    /// How close to its end content must rest for an upward swipe to count
+    /// as starting at the bottom.
+    public static let bottomRestTolerance: CGFloat = 10
+
     /// Once content cannot scroll farther, remaining movement can take over the sheet.
+    ///
+    /// Pulling down takes over as soon as the content reaches its top. Swiping
+    /// up takes over only when the content was already at its end when the
+    /// finger went down (`beganAtBottom`). A swipe that starts with content
+    /// left to read stays a scroll, however far or fast it travels.
     public static func scrollLimitActivation(
         translation: CGSize,
         atTop: Bool,
-        atBottom: Bool
+        atBottom: Bool,
+        beganAtBottom: Bool = true
     ) -> Activation? {
         guard abs(translation.height) >= abs(translation.width) else { return nil }
         if atTop, translation.height > 0 { return .topOverscroll }
-        if atBottom, translation.height < 0 { return .bottomOverscroll }
+        if atBottom, beganAtBottom, translation.height < 0 { return .bottomOverscroll }
         return nil
     }
 
@@ -144,6 +154,18 @@ public enum EdgeSwipeToDismiss {
         offsetY <= -insetTop + epsilon
     }
 
+    /// Whether the content is taller than the space it is shown in. A
+    /// carousel that only moves sideways is not.
+    public static func scrollsVertically(
+        contentHeight: CGFloat,
+        boundsHeight: CGFloat,
+        insetTop: CGFloat,
+        insetBottom: CGFloat
+    ) -> Bool {
+        let visible = boundsHeight - insetTop - insetBottom
+        return contentHeight > visible + 0.5
+    }
+
     public static func isScrollAtBottom(
         offsetY: CGFloat,
         contentHeight: CGFloat,
@@ -154,8 +176,12 @@ public enum EdgeSwipeToDismiss {
     ) -> Bool {
         let minY = -insetTop
         let maxY = max(minY, contentHeight - boundsHeight + insetBottom)
-        let visible = boundsHeight - insetTop - insetBottom
-        let scrollable = contentHeight > visible + 0.5
+        let scrollable = scrollsVertically(
+            contentHeight: contentHeight,
+            boundsHeight: boundsHeight,
+            insetTop: insetTop,
+            insetBottom: insetBottom
+        )
         if !scrollable { return true }
         return offsetY >= maxY - epsilon
     }

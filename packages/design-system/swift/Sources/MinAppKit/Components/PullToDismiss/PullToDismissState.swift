@@ -19,6 +19,10 @@ public final class PullToDismissScrollObserver: NSObject {
     private var observedScrollViews: [ObjectIdentifier: UIScrollView] = [:]
     private var contentOffsetObservations: [ObjectIdentifier: NSKeyValueObservation] = [:]
     private var panStateObservations: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    /// Per scroll view: whether its current drag started with the content
+    /// already at the end. A drag that started with content left to scroll
+    /// only scrolls, so its rubber-band at the end is not reported as a pull.
+    private var dragBeganAtBottom: [ObjectIdentifier: Bool] = [:]
 
     public override init() {
         super.init()
@@ -53,6 +57,8 @@ public final class PullToDismissScrollObserver: NSObject {
                 guard let gs = change.newValue else { return }
                 self?.handlePanStateChange(state: gs)
             }
+
+            scrollView.panGestureRecognizer.addTarget(self, action: #selector(handleScrollPan(_:)))
         }
 
         if let seed = uniqueViews.max(by: { Self.overflow(for: $0) < Self.overflow(for: $1) }) {
@@ -66,7 +72,7 @@ public final class PullToDismissScrollObserver: NSObject {
         return max(0, scrollView.contentSize.height - visibleHeight)
     }
 
-    private func updateMetrics(for scrollView: UIScrollView) {
+    private static func bottomMetrics(for scrollView: UIScrollView) -> (isAtBottom: Bool, overscroll: CGFloat) {
         let inset = scrollView.adjustedContentInset
         let contentHeight = scrollView.contentSize.height
         let scrollViewHeight = scrollView.bounds.height
@@ -78,8 +84,22 @@ public final class PullToDismissScrollObserver: NSObject {
 
         let visibleHeight = scrollViewHeight - inset.top - inset.bottom
         let isScrollable = contentHeight > visibleHeight + 0.5
-        let nextIsAtBottom = !isScrollable || distanceFromBottom < 10
-        let nextOverscroll = nextIsAtBottom ? max(0, contentOffsetY - maxOffsetY) : 0
+        let isAtBottom = !isScrollable || distanceFromBottom < EdgeSwipeToDismiss.bottomRestTolerance
+        return (isAtBottom, isAtBottom ? max(0, contentOffsetY - maxOffsetY) : 0)
+    }
+
+    /// Runs as a drag starts, before it has moved the content, so the
+    /// offset read here is where the content was resting.
+    @objc private func handleScrollPan(_ recognizer: UIPanGestureRecognizer) {
+        guard recognizer.state == .began, let scrollView = recognizer.view as? UIScrollView else { return }
+        dragBeganAtBottom[ObjectIdentifier(scrollView)] = Self.bottomMetrics(for: scrollView).isAtBottom
+    }
+
+    private func updateMetrics(for scrollView: UIScrollView) {
+        let metrics = Self.bottomMetrics(for: scrollView)
+        let countsAsPull = dragBeganAtBottom[ObjectIdentifier(scrollView)] ?? true
+        let nextIsAtBottom = metrics.isAtBottom
+        let nextOverscroll = countsAsPull ? metrics.overscroll : 0
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -121,7 +141,11 @@ public final class PullToDismissScrollObserver: NSObject {
         contentOffsetObservations.removeAll()
         panStateObservations.values.forEach { $0.invalidate() }
         panStateObservations.removeAll()
+        observedScrollViews.values.forEach {
+            $0.panGestureRecognizer.removeTarget(self, action: #selector(handleScrollPan(_:)))
+        }
         observedScrollViews.removeAll()
+        dragBeganAtBottom.removeAll()
 
         if publishReset {
             state.hasAttachedScrollView = false

@@ -107,6 +107,10 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
         private var disabledScrollPans: [UIPanGestureRecognizer] = []
         private var cachedScrollViews: [UIScrollView] = []
         private var gestureBeganOnEdge = false
+        /// False when the finger went down with content still left to scroll
+        /// below it. That swipe belongs to scrolling, even once it reaches
+        /// the end.
+        private var touchBeganAtBottom = true
         private var crossedDismissThreshold = false
         private var isDismissing = false
         private var didRevealBackdrop = false
@@ -190,6 +194,7 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
             followActivation = nil
             followOrigin = .zero
             gestureBeganOnEdge = false
+            touchBeganAtBottom = true
             cachedScrollViews = []
             if !isDismissing {
                 didRevealBackdrop = false
@@ -216,6 +221,10 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
                 in: sheetView.bounds.size,
                 configuration: configuration
             )
+            if gestureRecognizer.numberOfTouches == 0 {
+                touchBeganAtBottom = verticalScrollers(at: location, in: sheetView)
+                    .allSatisfy(Self.isScrollRestingAtBottom)
+            }
             return true
         }
 
@@ -228,13 +237,7 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
                 configuration: configuration
             )
             (gestureRecognizer as? UIPanGestureRecognizer)?.cancelsTouchesInView = gestureBeganOnEdge
-            if gestureBeganOnEdge {
-                return true
-            }
-            if scrollView(at: location, in: sheetView) != nil {
-                return true
-            }
-            return cachedScrollViews.isEmpty && Self.scrollViews(in: sheetView).isEmpty
+            return true
         }
 
         func gestureRecognizer(
@@ -285,13 +288,12 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
                     return
                 }
                 let location = startLocation(in: sheetView, gesture: gesture)
-                let scroll = scrollView(at: location, in: sheetView)
-                let atTop = scroll.map(Self.isScrollAtTop) ?? true
-                let atBottom = scroll.map(Self.isScrollAtBottom) ?? true
+                let scrollers = verticalScrollers(at: location, in: sheetView)
                 guard let activation = EdgeSwipeToDismiss.scrollLimitActivation(
                     translation: translation,
-                    atTop: atTop,
-                    atBottom: atBottom
+                    atTop: scrollers.allSatisfy(Self.isScrollAtTop),
+                    atBottom: scrollers.allSatisfy(Self.isScrollAtBottom),
+                    beganAtBottom: touchBeganAtBottom
                 ) else { return }
                 followOrigin = translation
                 lockAllScrollViews()
@@ -386,15 +388,42 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
             return CGPoint(x: current.x - translation.width, y: current.y - translation.height)
         }
 
-        private func scrollView(at point: CGPoint, in sheet: UIView) -> UIScrollView? {
+        /// Every scroll view under the point that can move vertically,
+        /// innermost first. All of them must be at their limit before the
+        /// sheet may move: a touch on a carousel inside a page still belongs
+        /// to the page.
+        private func verticalScrollers(at point: CGPoint, in sheet: UIView) -> [UIScrollView] {
+            var scrollers: [UIScrollView] = []
+            var hitScrollView = false
             var hit = sheet.hitTest(point, with: nil)
             while let view = hit {
                 if let scroll = view as? UIScrollView, scroll.isScrollEnabled {
-                    return scroll
+                    hitScrollView = true
+                    if Self.scrollsVertically(scroll) {
+                        scrollers.append(scroll)
+                    }
                 }
+                if view === sheet { break }
                 hit = view.superview
             }
-            return cachedScrollViews.first ?? Self.scrollViews(in: sheet).first
+            if !hitScrollView,
+               let fallback = fallbackScrollView(at: point, in: sheet),
+               Self.scrollsVertically(fallback) {
+                scrollers.append(fallback)
+            }
+            return scrollers
+        }
+
+        /// For a touch that hit no scroll view: the one under the point with
+        /// the most left to scroll, so a pager or carousel that happens to
+        /// come first in the hierarchy is not mistaken for the page.
+        private func fallbackScrollView(at point: CGPoint, in sheet: UIView) -> UIScrollView? {
+            let all = cachedScrollViews.isEmpty ? Self.scrollViews(in: sheet) : cachedScrollViews
+            let attached = all.filter { $0.window != nil }
+            let underPoint = attached.filter { $0.convert($0.bounds, to: sheet).contains(point) }
+            return (underPoint.isEmpty ? attached : underPoint).max {
+                PullToDismissScrollObserver.overflow(for: $0) < PullToDismissScrollObserver.overflow(for: $1)
+            }
         }
 
         private func refreshScrollViews() {
@@ -443,9 +472,28 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
         }
 
         private static func isScrollAtBottom(_ scroll: UIScrollView) -> Bool {
+            hasReachedBottom(scroll, tolerance: 1.5)
+        }
+
+        private static func isScrollRestingAtBottom(_ scroll: UIScrollView) -> Bool {
+            hasReachedBottom(scroll, tolerance: EdgeSwipeToDismiss.bottomRestTolerance)
+        }
+
+        private static func hasReachedBottom(_ scroll: UIScrollView, tolerance: CGFloat) -> Bool {
             let inset = scroll.adjustedContentInset
             return EdgeSwipeToDismiss.isScrollAtBottom(
                 offsetY: scroll.contentOffset.y,
+                contentHeight: scroll.contentSize.height,
+                boundsHeight: scroll.bounds.height,
+                insetTop: inset.top,
+                insetBottom: inset.bottom,
+                epsilon: tolerance
+            )
+        }
+
+        private static func scrollsVertically(_ scroll: UIScrollView) -> Bool {
+            let inset = scroll.adjustedContentInset
+            return EdgeSwipeToDismiss.scrollsVertically(
                 contentHeight: scroll.contentSize.height,
                 boundsHeight: scroll.bounds.height,
                 insetTop: inset.top,

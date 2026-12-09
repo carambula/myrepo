@@ -118,6 +118,20 @@ class PlaybackService {
     private var outroTrimFiredEpisodeID: String?
     /// Segments already auto-skipped this episode (prevents re-fire).
     private var autoSkippedSegmentIDs: Set<String> = []
+    /// Up Next entries the user added or reordered by hand. Auto rebuilds keep these first and never drop them.
+    private var manuallyQueuedEpisodeIDs: Set<String> = []
+    /// Auto picks the user removed from Up Next this session, so a rebuild does not bring them back.
+    private var dismissedAutoPickIDs: Set<String> = []
+    /// Deferred Up Next rebuild started by `play` when nothing is queued.
+    private var upNextTopUpTask: Task<Void, Never>?
+    /// True while the end-of-episode handler is choosing what plays next; a second end signal
+    /// (outro trim followed by the real end of the item) must not start a second pick.
+    private var isAdvancingAfterFinish = false
+    /// Keeps the app running while the next episode is picked after audio has stopped in the background.
+    private var autoPlayBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+    /// A pick that takes longer than this no longer starts on its own; by then the app was probably
+    /// suspended, and audio starting when it is reopened would be a surprise.
+    private static let autoPlayPickTimeout: TimeInterval = 20
 
     init() {
         state.playbackRate = Self.preferredPlaybackRateFromDefaults()
@@ -170,6 +184,10 @@ class PlaybackService {
 
         state.currentEpisode = merged
         state.currentPodcast = podcast
+        if state.queue.contains(where: { $0.id == merged.id }) {
+            state.queue.removeAll { $0.id == merged.id }
+        }
+        manuallyQueuedEpisodeIDs.remove(merged.id)
         applyPreferredVideoMode(for: merged)
         state.isPlaying = true
         state.currentTime = resolvedStartTime
@@ -214,6 +232,7 @@ class PlaybackService {
         startPositionSaving()
         EpisodePlaybackStore.recordLastPlayedEpisode(episodeID: merged.id, podcastID: merged.podcastID)
         saveResumeSessionNowIfOnMainActor()
+        scheduleUpNextTopUpIfNeeded()
     }
 
     func pause() {
@@ -668,20 +687,32 @@ class PlaybackService {
         if !state.queue.contains(where: { $0.id == merged.id }) {
             state.queue.append(merged)
         }
+        markManuallyQueued([merged.id])
     }
 
     func removeFromQueue(_ episode: Episode) {
         state.queue.removeAll { $0.id == episode.id }
+        manuallyQueuedEpisodeIDs.remove(episode.id)
+        dismissedAutoPickIDs.insert(episode.id)
     }
 
     func playNext(_ episode: Episode) {
         let merged = EpisodePlaybackStore.merge(episode)
-        removeFromQueue(merged)
+        state.queue.removeAll { $0.id == merged.id }
         state.queue.insert(merged, at: 0)
+        markManuallyQueued([merged.id])
     }
 
     func clearQueue() {
+        dismissedAutoPickIDs.formUnion(state.queue.map { $0.id })
         state.queue.removeAll()
+        manuallyQueuedEpisodeIDs.removeAll()
+    }
+
+    /// Episodes the user placed in Up Next by hand, by adding or dragging them, survive auto rebuilds.
+    func markManuallyQueued(_ episodeIDs: [String]) {
+        manuallyQueuedEpisodeIDs.formUnion(episodeIDs)
+        dismissedAutoPickIDs.subtract(episodeIDs)
     }
 
     func playNextInQueue() async {
@@ -689,17 +720,63 @@ class PlaybackService {
             stop()
             return
         }
-        let next = state.queue.removeFirst()
+        guard let next = dequeueNextPlayable() else { return }
         await play(episode: next, podcast: podcastForArtwork(episode: next))
     }
 
-    /// Rebuilds Up Next on app launch with one latest unfinished episode per followed podcast.
-    /// Order follows `Podcast.loadFollowedPodcasts()`, which is the home-grid order.
+    private func dequeueNextPlayable() -> Episode? {
+        var queue = state.queue
+        let next = EpisodeQueueBuilder.dequeueNextPlayable(
+            from: &queue,
+            manualIDs: manuallyQueuedEpisodeIDs,
+            excluding: state.currentEpisode?.id
+        )
+        if queue.count != state.queue.count {
+            state.queue = queue
+            manuallyQueuedEpisodeIDs.formIntersection(queue.map { $0.id })
+        }
+        return next
+    }
+
+    /// Auto-play needs something queued before the episode ends. The launch rebuild does not
+    /// cover that when the app was backgrounded before it ran or Up Next has been played through.
+    private func scheduleUpNextTopUpIfNeeded() {
+        guard Self.autoPlayNextFromDefaults(), state.queue.isEmpty, upNextTopUpTask == nil else { return }
+        upNextTopUpTask = Task(priority: .utility) { @MainActor [weak self] in
+            // Same deferral as launch maintenance: feed fetches must not compete with playback startup.
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            while self?.isPlaybackStartupInProgress == true {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            if let self, self.state.queue.isEmpty, self.state.currentEpisode != nil {
+                await self.queueLatestUnfinishedFromFollowedPodcasts()
+            }
+            self?.upNextTopUpTask = nil
+        }
+    }
+
+    private func applyAutoPicks(_ rankedPicks: [Episode]) {
+        var excluded = dismissedAutoPickIDs
+        if let currentID = state.currentEpisode?.id {
+            excluded.insert(currentID)
+        }
+        let queue = EpisodeQueueBuilder.upNext(
+            existing: state.queue,
+            manualIDs: manuallyQueuedEpisodeIDs,
+            autoPicks: rankedPicks,
+            excluding: excluded
+        )
+        state.queue = queue
+        manuallyQueuedEpisodeIDs.formIntersection(queue.map { $0.id })
+    }
+
+    /// Rebuilds the auto part of Up Next with one latest unfinished episode per followed podcast,
+    /// ordered by `NextEpisodeRanker` (most likely next listen first). Hand-queued episodes stay in front.
     /// When `prefetchedFeeds` is provided, uses those instead of fetching from the network.
     func queueLatestUnfinishedFromFollowedPodcasts(prefetchedFeeds: [String: [Episode]]? = nil) async {
         let followed = Podcast.loadFollowedPodcasts()
         guard !followed.isEmpty else {
-            await MainActor.run { state.queue = [] }
+            await MainActor.run { applyAutoPicks([]) }
             return
         }
 
@@ -730,11 +807,11 @@ class PlaybackService {
         // Merge playback state only until the first unfinished episode per show. Walking the full
         // archive with SHA-256 / UserDefaults / download lookups caused multi-second launch hangs
         // once feeds grew past a few hundred episodes.
-        let rebuiltQueue = await Task.detached(priority: .userInitiated) { () -> [Episode] in
+        let picks = await Task.detached(priority: .userInitiated) { () -> [(showIndex: Int, episode: Episode)] in
             var seenEpisodeIDs = Set<String>()
-            var rebuilt: [Episode] = []
+            var picks: [(showIndex: Int, episode: Episode)] = []
 
-            for podcast in followed {
+            for (showIndex, podcast) in followed.enumerated() {
                 guard let fetched = feedMap[podcast.id] else { continue }
                 guard let latestUnfinished = EpisodeQueueBuilder.latestUnfinished(
                     in: fetched,
@@ -742,13 +819,23 @@ class PlaybackService {
                 ) else { continue }
                 guard !seenEpisodeIDs.contains(latestUnfinished.id) else { continue }
                 seenEpisodeIDs.insert(latestUnfinished.id)
-                rebuilt.append(latestUnfinished)
+                picks.append((showIndex: showIndex, episode: latestUnfinished))
             }
-            return rebuilt
+            return picks
         }.value
 
         guard !Task.isCancelled else { return }
-        await MainActor.run { state.queue = rebuiltQueue }
+        await MainActor.run {
+            let candidates = picks.map { pick -> NextEpisodeRanker.Candidate in
+                let podcast = followed[pick.showIndex]
+                return NextEpisodeRanker.Candidate(
+                    episode: pick.episode,
+                    showKeys: [podcast.id, podcast.feedURL.absoluteString, pick.episode.podcastID]
+                )
+            }
+            let ranked = NextEpisodeRanker.rank(candidates, history: ListeningHistoryStore.loadEntriesForDisplay())
+            applyAutoPicks(ranked)
+        }
     }
 
     // MARK: - Video
@@ -1126,13 +1213,59 @@ class PlaybackService {
 
     @MainActor
     private func handlePlaybackDidFinish() async {
+        guard !isAdvancingAfterFinish else { return }
+        isAdvancingAfterFinish = true
+        defer {
+            isAdvancingAfterFinish = false
+            endAutoPlayBackgroundTask()
+        }
+
         await markCurrentEpisodeFinished()
-        guard Self.autoPlayNextFromDefaults(), !state.queue.isEmpty else {
+        guard Self.autoPlayNextFromDefaults() else {
             state.isPlaying = false
             updateNowPlayingInfo()
             return
         }
-        await playNextInQueue()
+
+        let finishedID = state.currentEpisode?.id
+        var next = dequeueNextPlayable()
+        if next == nil {
+            // Nothing queued: pick now instead of going silent. Audio has stopped, so hold a
+            // background task for the feed lookups or a locked phone suspends the app first.
+            let deadline = Date().addingTimeInterval(Self.autoPlayPickTimeout)
+            beginAutoPlayBackgroundTask()
+            // An outro trim ends the episode while the item is still playing.
+            player?.pause()
+            await queueLatestUnfinishedFromFollowedPodcasts()
+            // The user started something else while feeds were loading.
+            guard state.currentEpisode?.id == finishedID else { return }
+            if Date() < deadline {
+                next = dequeueNextPlayable()
+            }
+        }
+
+        guard let next else {
+            state.isPlaying = false
+            state.isBuffering = false
+            updateNowPlayingInfo()
+            return
+        }
+        await play(episode: next, podcast: podcastForArtwork(episode: next))
+    }
+
+    private func beginAutoPlayBackgroundTask() {
+        guard autoPlayBackgroundTask == .invalid else { return }
+        autoPlayBackgroundTask = UIApplication.shared.beginBackgroundTask(
+            withName: "PodLink.AutoPlayNext"
+        ) { [weak self] in
+            self?.endAutoPlayBackgroundTask()
+        }
+    }
+
+    private func endAutoPlayBackgroundTask() {
+        guard autoPlayBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(autoPlayBackgroundTask)
+        autoPlayBackgroundTask = .invalid
     }
 
     // MARK: - Now Playing

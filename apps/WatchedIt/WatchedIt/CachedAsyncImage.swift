@@ -78,6 +78,8 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
             }
         }
         .task(id: url) { await loadImages() }
+        // `onAppear` does not fire again when a new image lands in the same update as a URL change.
+        .onChange(of: displayedURL) { _, _ in revealIfNeeded() }
         .onChange(of: url) { _, _ in
             if let full = Self.memoryImage(for: url) {
                 cachedImage = full
@@ -97,19 +99,17 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
 
     @ViewBuilder
     private func styledImage<ImageView: View>(_ imageView: ImageView) -> some View {
-        let skipBlur = displayedURL != nil
         imageView
             .opacity(hasAnimatedIn ? 1 : 0)
-            .blur(radius: (hasAnimatedIn || skipBlur) ? 0 : initialBlurRadius)
-            .onAppear {
-                guard fadeInOnLoad, !hasAnimatedIn, !skipBlur else {
-                    hasAnimatedIn = true
-                    return
-                }
-                withAnimation(.easeOut(duration: fadeInDuration)) {
-                    hasAnimatedIn = true
-                }
-            }
+            .blur(radius: hasAnimatedIn ? 0 : initialBlurRadius)
+            .onAppear { revealIfNeeded() }
+    }
+
+    private func revealIfNeeded() {
+        guard cachedImage != nil, !hasAnimatedIn else { return }
+        withAnimation(.easeOut(duration: fadeInDuration)) {
+            hasAnimatedIn = true
+        }
     }
 
     private func loadImages() async {
@@ -136,9 +136,13 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
 
     private func applyLoadedImage(_ image: UIImage, for loadedURL: URL) {
         if displayedURL == url, loadedURL != url { return }
+        // Only an image that replaces the placeholder blurs in; a preview upgrading to the full image swaps in place.
+        let replacesPlaceholder = cachedImage == nil
         cachedImage = image
         displayedURL = loadedURL
-        hasAnimatedIn = true
+        if replacesPlaceholder {
+            hasAnimatedIn = !fadeInOnLoad
+        }
     }
 
     private func prefetchImage(from url: URL) async {

@@ -1122,6 +1122,97 @@ struct WatchedItTests {
         )
     }
 
+    @Test func movieDetailSourcesKeepLegacyOnlyPodcastWhenAnyNewSchemaSourceExists() {
+        let list = MovieDetailSourceMerge.SourceContent(
+            id: "movie|afi",
+            sourceIdentifier: "afi-100",
+            sourceName: "AFI 100",
+            sourceType: "list",
+            isRankedList: true,
+            rank: 12,
+            sourceTitle: nil,
+            sourceUrl: nil,
+            podcastEpisode: nil
+        )
+        let legacyPodcast = MovieDetailSourceMerge.LegacySource(
+            sourceName: "The Rewatchables",
+            sourceIdentifier: "rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: "Fargo",
+            sourceUrl: "https://example.com/fargo",
+            podcastEpisode: PodcastEpisode(title: "Fargo", episodeId: "ep-1", description: "Notes")
+        )
+
+        let merged = MovieDetailSourceMerge.merged(sourceContents: [list], legacySources: [legacyPodcast])
+        #expect(merged.map(\.sourceIdentifier) == ["rewatchables", "afi-100"])
+        #expect(merged[0].podcastEpisode?.episodeId == "ep-1")
+        #expect(merged[0].sourceType == "podcast")
+    }
+
+    @Test func movieDetailSourcesEnrichNewSchemaRowFromLegacyTwin() {
+        let thin = MovieDetailSourceMerge.SourceContent(
+            id: "movie|rewatchables",
+            sourceIdentifier: "Rewatchables",
+            sourceName: "The Rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: nil,
+            sourceUrl: nil,
+            podcastEpisode: nil
+        )
+        let legacy = MovieDetailSourceMerge.LegacySource(
+            sourceName: "The Rewatchables",
+            sourceIdentifier: "rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: "Fargo",
+            sourceUrl: "https://example.com/fargo",
+            podcastEpisode: PodcastEpisode(title: "Fargo", episodeId: "ep-1")
+        )
+
+        let merged = MovieDetailSourceMerge.merged(sourceContents: [thin], legacySources: [legacy])
+        #expect(merged.count == 1)
+        #expect(merged[0].id == "movie|rewatchables")
+        #expect(merged[0].sourceIdentifier == "Rewatchables")
+        #expect(merged[0].sourceTitle == "Fargo")
+        #expect(merged[0].sourceUrl == "https://example.com/fargo")
+        #expect(merged[0].podcastEpisode?.episodeId == "ep-1")
+    }
+
+    @Test func movieDetailSourcesPreferRicherDuplicateNewSchemaRow() {
+        let thin = MovieDetailSourceMerge.SourceContent(
+            id: "a",
+            sourceIdentifier: "rewatchables",
+            sourceName: "The Rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: nil,
+            sourceUrl: nil,
+            podcastEpisode: nil
+        )
+        let rich = MovieDetailSourceMerge.SourceContent(
+            id: "b",
+            sourceIdentifier: "rewatchables",
+            sourceName: "The Rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: "Heat",
+            sourceUrl: "https://example.com/heat",
+            podcastEpisode: PodcastEpisode(title: "Heat", episodeId: "ep-2")
+        )
+
+        let merged = MovieDetailSourceMerge.merged(sourceContents: [thin, rich], legacySources: [])
+        #expect(merged.count == 1)
+        #expect(merged[0].id == "b")
+        #expect(merged[0].podcastEpisode?.episodeId == "ep-2")
+    }
+
     @Test func podcastDescriptionRemovesHTMLTags() {
         #expect(
             PodcastDescriptionText.plainText(

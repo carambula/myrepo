@@ -224,7 +224,11 @@ final class MinCloudCatalogSync {
         }
 
         if reconcile {
-            reconcileSources(catalog, contentByKey: &contentByKey, contentKeys: &contentKeys, modelContext: modelContext)
+            // Catalog sync is additive (see DATA_CONTRACT). A previous reconcile
+            // deleted local-only podcast SourceContent rows that were missing from
+            // the remote catalog while leaving their MovieDataSource twins. When
+            // the movie still had any other SourceContent row, movie details then
+            // hid that stranded podcast. Keep local podcast links.
             pruneDataPoorMovies(existing: existing, modelContext: modelContext)
         }
 
@@ -250,42 +254,6 @@ final class MinCloudCatalogSync {
             let dataPoor = movie.tmdbId == nil || poster.isEmpty
             guard dataPoor, !movieHasUserFlags(movie) else { continue }
             modelContext.delete(movie)
-        }
-    }
-
-    private func reconcileSources(
-        _ catalog: MinCloudMovieCatalog,
-        contentByKey: inout [String: SourceContent],
-        contentKeys: inout Set<String>,
-        modelContext: ModelContext
-    ) {
-        var allowed = Set<String>()
-        var remoteMovieIds = Set<String>()
-        var remoteTmdbIds = Set<Int>()
-        for remote in catalog.movies {
-            remoteMovieIds.insert(remote.id)
-            if let tmdbId = remote.tmdbId {
-                remoteTmdbIds.insert(tmdbId)
-            }
-            for link in remote.sources ?? [] {
-                guard let identifier = link.identifier else { continue }
-                allowed.insert("\(remote.id)|\(identifier)")
-                if let tmdbId = remote.tmdbId {
-                    allowed.insert("tmdb-\(tmdbId)|\(identifier)")
-                }
-            }
-        }
-        for (key, content) in contentByKey {
-            guard let movie = content.movie, let sourceId = content.source?.identifier else { continue }
-            let onRemote = remoteMovieIds.contains(movie.id) || (movie.tmdbId.map { remoteTmdbIds.contains($0) } ?? false)
-            guard onRemote else { continue }
-            let tmdbKey = movie.tmdbId.map { "tmdb-\($0)|\(sourceId)" }
-            if allowed.contains("\(movie.id)|\(sourceId)") || (tmdbKey != nil && allowed.contains(tmdbKey!)) {
-                continue
-            }
-            guard content.source?.type == "podcast" else { continue }
-            modelContext.delete(content)
-            contentKeys.remove(key)
         }
     }
 

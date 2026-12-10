@@ -282,37 +282,19 @@ struct MovieDetailView: View {
     }
 
     private var podcastMenuItems: [PodcastMenuItem] {
-        var items: [PodcastMenuItem] = []
+        var bestByKey: [String: PodcastMenuItem] = [:]
+        var bestScoreByKey: [String: Int] = [:]
         for content in uniqueMovieSourceContentSnapshots {
-            guard content.sourceType.lowercased() == "podcast",
-                  let episode = content.podcastEpisode else { continue }
+            guard let episode = content.podcastEpisode else { continue }
             let name = content.sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { continue }
-            items.append(PodcastMenuItem(
+            let item = PodcastMenuItem(
                 id: "\(content.sourceIdentifier)-\(episode.episodeId)",
                 podcastName: name,
                 dataSourceIdentifier: content.sourceIdentifier,
                 sourceTitle: content.sourceTitle,
                 episode: episode
-            ))
-        }
-
-        for legacySource in legacySources {
-            guard let episode = legacySource.podcastEpisode else { continue }
-            let name = legacySource.sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { continue }
-            items.append(PodcastMenuItem(
-                id: "\(legacySource.sourceIdentifier)-\(episode.episodeId)",
-                podcastName: name,
-                dataSourceIdentifier: legacySource.sourceIdentifier,
-                sourceTitle: legacySource.sourceTitle,
-                episode: episode
-            ))
-        }
-
-        var bestByKey: [String: PodcastMenuItem] = [:]
-        var bestScoreByKey: [String: Int] = [:]
-        for item in items {
+            )
             let key = normalizedPodcastKey(item.podcastName)
             let score = podcastMenuScore(item)
             if let existing = bestScoreByKey[key], existing >= score { continue }
@@ -335,16 +317,81 @@ struct MovieDetailView: View {
         let sourceTitle: String?
         let sourceUrl: String?
         let podcastEpisode: PodcastEpisode?
+
+        init(
+            id: String,
+            sourceIdentifier: String,
+            sourceName: String,
+            sourceType: String,
+            isRankedList: Bool,
+            rank: Int?,
+            sourceTitle: String?,
+            sourceUrl: String?,
+            podcastEpisode: PodcastEpisode?
+        ) {
+            self.id = id
+            self.sourceIdentifier = sourceIdentifier
+            self.sourceName = sourceName
+            self.sourceType = sourceType
+            self.isRankedList = isRankedList
+            self.rank = rank
+            self.sourceTitle = sourceTitle
+            self.sourceUrl = sourceUrl
+            self.podcastEpisode = podcastEpisode
+        }
+
+        init(_ merged: MovieDetailSourceMerge.SourceContent) {
+            self.init(
+                id: merged.id,
+                sourceIdentifier: merged.sourceIdentifier,
+                sourceName: merged.sourceName,
+                sourceType: merged.sourceType,
+                isRankedList: merged.isRankedList,
+                rank: merged.rank,
+                sourceTitle: merged.sourceTitle,
+                sourceUrl: merged.sourceUrl,
+                podcastEpisode: merged.podcastEpisode
+            )
+        }
+
+        var mergeInput: MovieDetailSourceMerge.SourceContent {
+            MovieDetailSourceMerge.SourceContent(
+                id: id,
+                sourceIdentifier: sourceIdentifier,
+                sourceName: sourceName,
+                sourceType: sourceType,
+                isRankedList: isRankedList,
+                rank: rank,
+                sourceTitle: sourceTitle,
+                sourceUrl: sourceUrl,
+                podcastEpisode: podcastEpisode
+            )
+        }
     }
 
     struct LegacySourceSnapshot: Identifiable {
         let id = UUID()
         let sourceName: String
         let sourceIdentifier: String
+        let sourceType: String
+        let isRankedList: Bool
         let rank: Int?
         let sourceTitle: String?
         let sourceUrl: String?
         let podcastEpisode: PodcastEpisode?
+
+        var mergeInput: MovieDetailSourceMerge.LegacySource {
+            MovieDetailSourceMerge.LegacySource(
+                sourceName: sourceName,
+                sourceIdentifier: sourceIdentifier,
+                sourceType: sourceType,
+                isRankedList: isRankedList,
+                rank: rank,
+                sourceTitle: sourceTitle,
+                sourceUrl: sourceUrl,
+                podcastEpisode: podcastEpisode
+            )
+        }
     }
 
     private var legacySources: [LegacySourceSnapshot] {
@@ -355,30 +402,21 @@ struct MovieDetailView: View {
         sourceContentSnapshot
     }
 
-    // Remove duplicate source contents by identifier (e.g. IMDb Auteurs)
+    /// Sources & Lists rows: new schema plus any legacy-only identifiers, with
+    /// missing episode/title/URL filled in from a legacy twin when present.
     private var uniqueMovieSourceContentSnapshots: [SourceContentSnapshot] {
-        var bestByIdentifier: [String: SourceContentSnapshot] = [:]
-
-        for content in movieSourceContentSnapshots {
-            let identifier = content.sourceIdentifier.lowercased()
-            guard !identifier.isEmpty else { continue }
-            if let existing = bestByIdentifier[identifier] {
-                if sourceContentScore(content) > sourceContentScore(existing) {
-                    bestByIdentifier[identifier] = content
-                }
-            } else {
-                bestByIdentifier[identifier] = content
-            }
-        }
-
-        return bestByIdentifier.values.sorted {
-            $0.sourceName.localizedCaseInsensitiveCompare($1.sourceName) == .orderedAscending
-        }
+        MovieDetailSourceMerge.merged(
+            sourceContents: movieSourceContentSnapshots.map(\.mergeInput),
+            legacySources: legacySources.map(\.mergeInput)
+        ).map(SourceContentSnapshot.init)
     }
     
     // Helper to get SourceContent for a specific source identifier
     private func sourceContent(for sourceIdentifier: String) -> SourceContentSnapshot? {
-        uniqueMovieSourceContentSnapshots.first { $0.sourceIdentifier == sourceIdentifier }
+        let key = MovieDetailSourceMerge.normalizedIdentifier(sourceIdentifier)
+        return uniqueMovieSourceContentSnapshots.first {
+            MovieDetailSourceMerge.normalizedIdentifier($0.sourceIdentifier) == key
+        }
     }
 
     private var podcastFeedURLByIdentifier: [String: String] {
@@ -403,9 +441,14 @@ struct MovieDetailView: View {
         let legacyRows = (try? modelContext.fetch(legacyDescriptor)) ?? []
         legacy = legacyRows.compactMap { dataSource in
             guard let source = dataSource.dataSource else { return nil }
+            let identifier = source.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !identifier.isEmpty else { return nil }
+            let sourceName = source.name.trimmingCharacters(in: .whitespacesAndNewlines)
             return LegacySourceSnapshot(
-                sourceName: source.name,
-                sourceIdentifier: source.identifier,
+                sourceName: sourceName.isEmpty ? identifier : sourceName,
+                sourceIdentifier: identifier,
+                sourceType: source.type,
+                isRankedList: ClosetPicksSource.resolvesAsRankedList(source.isRankedList, identifier: identifier),
                 rank: dataSource.rank,
                 sourceTitle: dataSource.sourceTitle,
                 sourceUrl: dataSource.sourceUrl,
@@ -485,19 +528,6 @@ struct MovieDetailView: View {
         podcastFeedURLSnapshot = podcastFeeds
         closetPicksGuestURLs = guestURLs
         hasLoadedSourceSnapshots = true
-    }
-
-    private func sourceContentScore(_ content: SourceContentSnapshot) -> Int {
-        var score = 0
-        if content.rank != nil { score += 2 }
-        if let sourceTitle = content.sourceTitle, !sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            score += 1
-        }
-        if let sourceUrl = content.sourceUrl, !sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            score += 1
-        }
-        if content.podcastEpisode != nil { score += 1 }
-        return score
     }
     
     // Initialize state from movie
@@ -1447,7 +1477,7 @@ struct MovieDetailView: View {
 
                     
                     // Sources Section - Show all sources for this movie
-                    if !uniqueMovieSourceContentSnapshots.isEmpty || !legacySources.isEmpty {
+                    if !uniqueMovieSourceContentSnapshots.isEmpty {
                         let podcastFeedURLs = podcastFeedURLByIdentifier
                         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
                             Text("Sources & Lists")
@@ -1455,81 +1485,31 @@ struct MovieDetailView: View {
                                 .fontWeight(.semibold)
                                 .foregroundColor(DesignSystem.Color.textSecondary)
 
-                            // Use SourceContent (new schema) if available
-                            if !uniqueMovieSourceContentSnapshots.isEmpty {
-                                ForEach(
-                                    uniqueMovieSourceContentSnapshots.sorted { lhs, rhs in
-                                        let lhsIsPodcast = lhs.sourceType.lowercased() == "podcast"
-                                        let rhsIsPodcast = rhs.sourceType.lowercased() == "podcast"
-                                        if lhsIsPodcast != rhsIsPodcast {
-                                            return lhsIsPodcast && !rhsIsPodcast
-                                        }
-                                        return lhs.sourceName.localizedCaseInsensitiveCompare(rhs.sourceName) == .orderedAscending
-                                    }
-                                ) { sourceContent in
-                                    SourceContentCardView(
-                                        sourceContent: sourceContent,
-                                        podcastFeedURLString: podcastFeedURLs[sourceContent.sourceIdentifier.lowercased()],
-                                        podcastDestinationURL: sourceLinkDestinationURL(
-                                            identifier: sourceContent.sourceIdentifier,
-                                            sourceUrl: sourceContent.sourceUrl,
-                                            episode: sourceContent.podcastEpisode,
-                                            sourceName: sourceContent.sourceName,
-                                            sourceTitle: sourceContent.sourceTitle
-                                        ),
-                                        closetPicksGuestURLs: closetPicksGuestURLs,
-                                        onOpenGuest: { openExternalURL($0) },
-                                        onOpen: sourceContent.sourceIdentifier == ClosetPicksSource.identifier
-                                            ? {
-                                                openClosetPicksURLs(
-                                                    ClosetPicksSource.openURLs(
-                                                        sourceUrl: sourceContent.sourceUrl,
-                                                        episodeId: sourceContent.podcastEpisode?.episodeId,
-                                                        youtubeUrl: sourceContent.podcastEpisode?.youtubeUrl
-                                                    )
+                            ForEach(uniqueMovieSourceContentSnapshots) { sourceContent in
+                                SourceContentCardView(
+                                    sourceContent: sourceContent,
+                                    podcastFeedURLString: podcastFeedURLs[sourceContent.sourceIdentifier.lowercased()],
+                                    podcastDestinationURL: sourceLinkDestinationURL(
+                                        identifier: sourceContent.sourceIdentifier,
+                                        sourceUrl: sourceContent.sourceUrl,
+                                        episode: sourceContent.podcastEpisode,
+                                        sourceName: sourceContent.sourceName,
+                                        sourceTitle: sourceContent.sourceTitle
+                                    ),
+                                    closetPicksGuestURLs: closetPicksGuestURLs,
+                                    onOpenGuest: { openExternalURL($0) },
+                                    onOpen: sourceContent.sourceIdentifier == ClosetPicksSource.identifier
+                                        ? {
+                                            openClosetPicksURLs(
+                                                ClosetPicksSource.openURLs(
+                                                    sourceUrl: sourceContent.sourceUrl,
+                                                    episodeId: sourceContent.podcastEpisode?.episodeId,
+                                                    youtubeUrl: sourceContent.podcastEpisode?.youtubeUrl
                                                 )
-                                            }
-                                            : nil
-                                    )
-                                }
-                            } else {
-                                // Fall back to old schema
-                                ForEach(
-                                    legacySources.sorted { lhs, rhs in
-                                        let lhsIsPodcast = lhs.podcastEpisode != nil
-                                        let rhsIsPodcast = rhs.podcastEpisode != nil
-                                        if lhsIsPodcast != rhsIsPodcast {
-                                            return lhsIsPodcast && !rhsIsPodcast
+                                            )
                                         }
-                                        return lhs.sourceName.localizedCaseInsensitiveCompare(rhs.sourceName) == .orderedAscending
-                                    }
-                                ) { legacySource in
-                                    LegacySourceCardView(
-                                        legacySource: legacySource,
-                                        movieTitle: displayMovie.title,
-                                        podcastFeedURLString: podcastFeedURLs[legacySource.sourceIdentifier.lowercased()],
-                                        podcastDestinationURL: sourceLinkDestinationURL(
-                                            identifier: legacySource.sourceIdentifier,
-                                            sourceUrl: legacySource.sourceUrl,
-                                            episode: legacySource.podcastEpisode,
-                                            sourceName: legacySource.sourceName,
-                                            sourceTitle: legacySource.sourceTitle
-                                        ),
-                                        closetPicksGuestURLs: closetPicksGuestURLs,
-                                        onOpenGuest: { openExternalURL($0) },
-                                        onOpen: legacySource.sourceIdentifier == ClosetPicksSource.identifier
-                                            ? {
-                                                openClosetPicksURLs(
-                                                    ClosetPicksSource.openURLs(
-                                                        sourceUrl: legacySource.sourceUrl,
-                                                        episodeId: legacySource.podcastEpisode?.episodeId,
-                                                        youtubeUrl: legacySource.podcastEpisode?.youtubeUrl
-                                                    )
-                                                )
-                                            }
-                                            : nil
-                                    )
-                                }
+                                        : nil
+                                )
                             }
                         }
                     }
@@ -1544,6 +1524,10 @@ struct MovieDetailView: View {
             // Sync local state from database when view appears
             syncLocalState()
             loadSourceSnapshotsIfNeeded()
+        }
+        .onChange(of: localDB.movieStatusVersion) { _, _ in
+            // Catalog sync and podcast intake land after first paint; reload sources when they do.
+            loadSourceSnapshotsIfNeeded(force: true)
         }
         .task(id: movie.id) {
             await MainActor.run {

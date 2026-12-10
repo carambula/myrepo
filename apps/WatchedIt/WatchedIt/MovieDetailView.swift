@@ -2155,17 +2155,99 @@ private struct SourceEpisodeTitle: View {
     }
 }
 
+/// Episode description, cut to a few lines until tapped. The trailing "more…"
+/// label shows only when the text does not fit in those lines.
 private struct SourceEpisodeDescription: View {
-    let description: String
+    let text: String
     let followsEpisodeTitle: Bool
 
+    @State private var isExpanded = false
+    @State private var shownHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+
+    private static let collapsedLineLimit = 4
+
+    static func displayText(for episode: PodcastEpisode?) -> String? {
+        guard let description = episode?.description else { return nil }
+        let text = PodcastDescriptionText.plainText(from: description)
+        return text.isEmpty ? nil : text
+    }
+
+    private var canExpand: Bool {
+        !isExpanded && fullHeight > shownHeight + 1
+    }
+
     var body: some View {
-        Text(description)
-            .bodyCopy()
-            .foregroundColor(DesignSystem.Color.textSecondary)
-            .lineLimit(4)
+        copy
+            .lineLimit(isExpanded ? nil : Self.collapsedLineLimit)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+            .background(alignment: .topLeading) {
+                // The same copy with no line limit, laid out only to learn whether the visible copy is cut off.
+                copy
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
+            .mask {
+                if canExpand {
+                    collapsedMask
+                } else {
+                    Rectangle()
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if canExpand {
+                    moreLabel
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: expand)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(canExpand ? .isButton : [])
+            .accessibilityHint(Text(canExpand ? "Shows the full description" : ""))
             // Under a title, `sm` equals the body copy's line spacing, so the pair reads as one block.
             .padding(.top, followsEpisodeTitle ? DesignSystem.Spacing.sm : DesignSystem.Spacing.md)
+    }
+
+    private var copy: some View {
+        Text(text)
+            .bodyCopy()
+            .foregroundColor(DesignSystem.Color.textSecondary)
+            .multilineTextAlignment(.leading)
+    }
+
+    private var moreLabel: some View {
+        Text("more…")
+            .bodyCopy()
+            .fontWeight(.medium)
+            .foregroundColor(DesignSystem.Color.textPrimary)
+    }
+
+    /// Keeps the copy visible except the end of its last line, which fades out
+    /// under the label. A mask works over any theme background, where an opaque
+    /// patch behind the label would not.
+    private var collapsedMask: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+            HStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: DesignSystem.Spacing.xl)
+                moreLabel
+                    .hidden()
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func expand() {
+        guard canExpand else { return }
+        withAnimation(DesignSystem.Animation.standard) {
+            isExpanded = true
+        }
     }
 }
 
@@ -2221,8 +2303,8 @@ struct SourceContentCardView: View {
             if !guests.isEmpty {
                 ClosetPicksGuestSourceRows(guests: guests, onOpenGuest: onOpenGuest)
                     .padding(.top, DesignSystem.Spacing.md)
-            } else if let description = sourceContent.podcastEpisode?.description, !description.isEmpty {
-                SourceEpisodeDescription(description: description, followsEpisodeTitle: episodeTitle != nil)
+            } else if let description = SourceEpisodeDescription.displayText(for: sourceContent.podcastEpisode) {
+                SourceEpisodeDescription(text: description, followsEpisodeTitle: episodeTitle != nil)
             }
         }
     }
@@ -2365,8 +2447,8 @@ struct LegacySourceCardView: View {
             if !guests.isEmpty {
                 ClosetPicksGuestSourceRows(guests: guests, onOpenGuest: onOpenGuest)
                     .padding(.top, DesignSystem.Spacing.md)
-            } else if let description = legacySource.podcastEpisode?.description, !description.isEmpty {
-                SourceEpisodeDescription(description: description, followsEpisodeTitle: episodeTitle != nil)
+            } else if let description = SourceEpisodeDescription.displayText(for: legacySource.podcastEpisode) {
+                SourceEpisodeDescription(text: description, followsEpisodeTitle: episodeTitle != nil)
             }
         }
         .task {

@@ -63,5 +63,7 @@
 		<string>remote-notification</string>
 		<string>processing</string>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

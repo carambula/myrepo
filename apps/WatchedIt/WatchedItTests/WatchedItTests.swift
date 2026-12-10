@@ -1122,6 +1122,55 @@ struct WatchedItTests {
         )
     }
 
+    @Test func podcastDescriptionRemovesHTMLTags() {
+        #expect(
+            PodcastDescriptionText.plainText(
+                from: "<p>Bill and <b>Chris</b>'s rewatch.</p>\n<p>Producer: <a href=\"https://example.com/a?b=1&amp;c=2\">Craig</a></p>"
+            ) == "Bill and Chris's rewatch.\n\nProducer: Craig"
+        )
+        #expect(
+            PodcastDescriptionText.plainText(from: "Line one<br>Line two<br />Line three")
+                == "Line one\nLine two\nLine three"
+        )
+        #expect(
+            PodcastDescriptionText.plainText(from: "<ul><li>One</li><li>Two</li></ul>After")
+                == "One\nTwo\n\nAfter"
+        )
+        #expect(
+            PodcastDescriptionText.plainText(from: "<p>Keep</p><script>alert('x')</script><!-- note -->")
+                == "Keep"
+        )
+        #expect(PodcastDescriptionText.plainText(from: "<p></p> <br> ") == "")
+    }
+
+    @Test func podcastDescriptionRemovesEntityEscapedTags() {
+        #expect(
+            PodcastDescriptionText.plainText(from: "&lt;p&gt;Tom &amp;amp; Jerry&lt;/p&gt;&lt;p&gt;Second&lt;/p&gt;")
+                == "Tom & Jerry\n\nSecond"
+        )
+    }
+
+    @Test func podcastDescriptionDecodesEntitiesOnce() {
+        #expect(
+            PodcastDescriptionText.plainText(from: "Tom &amp; Jerry &#8217;96 &#x2014; classic&hellip;")
+                == "Tom & Jerry \u{2019}96 \u{2014} classic\u{2026}"
+        )
+        #expect(PodcastDescriptionText.plainText(from: "&amp;lt;b&amp;gt; stays literal") == "&lt;b&gt; stays literal")
+    }
+
+    @Test func podcastDescriptionKeepsAngleBracketsThatAreNotTags() {
+        let text = "Scores: 3 < 4, I <3 it, mail <me@example.com>, AT&T"
+        #expect(PodcastDescriptionText.plainText(from: text) == text)
+    }
+
+    @Test func podcastDescriptionCollapsesBlankLineRunsAndNonBreakingSpaces() {
+        #expect(
+            PodcastDescriptionText.plainText(
+                from: "First.\n\n\n\nProducers: A, B\n\n\n\nSponsored at\u{00A0}Claude.ai.\u{00A0} Learn more"
+            ) == "First.\n\nProducers: A, B\n\nSponsored at Claude.ai. Learn more"
+        )
+    }
+
     private func movie(
         isRewatched: Bool = false,
         isListened: Bool = false,

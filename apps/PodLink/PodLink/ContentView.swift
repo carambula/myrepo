@@ -40,6 +40,8 @@ struct ContentView: View {
     @State private var rootSheet: ContentRootSheet?
     @State private var selectedLatestEpisode: LatestEpisodeSelection?
     @State private var autoQueueRefreshTask: Task<Void, Never>?
+    /// Launch maintenance is cancelled when the app leaves the foreground; false until one run finishes.
+    @State private var hasCompletedLaunchMaintenance = false
     @State private var isSearchSheetPresented = false
     @State private var deepLinkEpisodeHint: PodLinkEpisodeHint?
 
@@ -250,7 +252,15 @@ struct ContentView: View {
                 playbackService.saveResumeSessionNow()
             } else if phase == .active {
                 scheduleDeferredRetentionSweep()
+                if hasCompletedOnboarding, !hasCompletedLaunchMaintenance {
+                    scheduleLaunchMaintenance()
+                }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .followedPodcastsDidChange)) { _ in
+            // Until launch maintenance has run, its own rebuild picks up library changes.
+            guard hasCompletedLaunchMaintenance else { return }
+            scheduleAutoQueueRefreshIfAllowed(reason: .followedPodcasts)
         }
         .fullScreenCover(isPresented: $isSearchSheetPresented) {
             SearchScreenView(focusOnOpen: true)
@@ -312,6 +322,7 @@ struct ContentView: View {
             await playbackService.queueLatestUnfinishedFromFollowedPodcasts(prefetchedFeeds: feedMap)
             guard !Task.isCancelled else { return }
             DownloadRetentionEngine.runSweep()
+            hasCompletedLaunchMaintenance = true
         }
     }
 

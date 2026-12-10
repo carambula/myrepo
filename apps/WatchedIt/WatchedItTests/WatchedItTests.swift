@@ -1122,6 +1122,146 @@ struct WatchedItTests {
         )
     }
 
+    @Test func movieDetailSourcesKeepLegacyOnlyPodcastWhenAnyNewSchemaSourceExists() {
+        let list = MovieDetailSourceMerge.SourceContent(
+            id: "movie|afi",
+            sourceIdentifier: "afi-100",
+            sourceName: "AFI 100",
+            sourceType: "list",
+            isRankedList: true,
+            rank: 12,
+            sourceTitle: nil,
+            sourceUrl: nil,
+            podcastEpisode: nil
+        )
+        let legacyPodcast = MovieDetailSourceMerge.LegacySource(
+            sourceName: "The Rewatchables",
+            sourceIdentifier: "rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: "Fargo",
+            sourceUrl: "https://example.com/fargo",
+            podcastEpisode: PodcastEpisode(title: "Fargo", episodeId: "ep-1", description: "Notes")
+        )
+
+        let merged = MovieDetailSourceMerge.merged(sourceContents: [list], legacySources: [legacyPodcast])
+        #expect(merged.map(\.sourceIdentifier) == ["rewatchables", "afi-100"])
+        #expect(merged[0].podcastEpisode?.episodeId == "ep-1")
+        #expect(merged[0].sourceType == "podcast")
+    }
+
+    @Test func movieDetailSourcesEnrichNewSchemaRowFromLegacyTwin() {
+        let thin = MovieDetailSourceMerge.SourceContent(
+            id: "movie|rewatchables",
+            sourceIdentifier: "Rewatchables",
+            sourceName: "The Rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: nil,
+            sourceUrl: nil,
+            podcastEpisode: nil
+        )
+        let legacy = MovieDetailSourceMerge.LegacySource(
+            sourceName: "The Rewatchables",
+            sourceIdentifier: "rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: "Fargo",
+            sourceUrl: "https://example.com/fargo",
+            podcastEpisode: PodcastEpisode(title: "Fargo", episodeId: "ep-1")
+        )
+
+        let merged = MovieDetailSourceMerge.merged(sourceContents: [thin], legacySources: [legacy])
+        #expect(merged.count == 1)
+        #expect(merged[0].id == "movie|rewatchables")
+        #expect(merged[0].sourceIdentifier == "Rewatchables")
+        #expect(merged[0].sourceTitle == "Fargo")
+        #expect(merged[0].sourceUrl == "https://example.com/fargo")
+        #expect(merged[0].podcastEpisode?.episodeId == "ep-1")
+    }
+
+    @Test func movieDetailSourcesPreferRicherDuplicateNewSchemaRow() {
+        let thin = MovieDetailSourceMerge.SourceContent(
+            id: "a",
+            sourceIdentifier: "rewatchables",
+            sourceName: "The Rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: nil,
+            sourceUrl: nil,
+            podcastEpisode: nil
+        )
+        let rich = MovieDetailSourceMerge.SourceContent(
+            id: "b",
+            sourceIdentifier: "rewatchables",
+            sourceName: "The Rewatchables",
+            sourceType: "podcast",
+            isRankedList: false,
+            rank: nil,
+            sourceTitle: "Heat",
+            sourceUrl: "https://example.com/heat",
+            podcastEpisode: PodcastEpisode(title: "Heat", episodeId: "ep-2")
+        )
+
+        let merged = MovieDetailSourceMerge.merged(sourceContents: [thin, rich], legacySources: [])
+        #expect(merged.count == 1)
+        #expect(merged[0].id == "b")
+        #expect(merged[0].podcastEpisode?.episodeId == "ep-2")
+    }
+
+    @Test func podcastDescriptionRemovesHTMLTags() {
+        #expect(
+            PodcastDescriptionText.plainText(
+                from: "<p>Bill and <b>Chris</b>'s rewatch.</p>\n<p>Producer: <a href=\"https://example.com/a?b=1&amp;c=2\">Craig</a></p>"
+            ) == "Bill and Chris's rewatch.\n\nProducer: Craig"
+        )
+        #expect(
+            PodcastDescriptionText.plainText(from: "Line one<br>Line two<br />Line three")
+                == "Line one\nLine two\nLine three"
+        )
+        #expect(
+            PodcastDescriptionText.plainText(from: "<ul><li>One</li><li>Two</li></ul>After")
+                == "One\nTwo\n\nAfter"
+        )
+        #expect(
+            PodcastDescriptionText.plainText(from: "<p>Keep</p><script>alert('x')</script><!-- note -->")
+                == "Keep"
+        )
+        #expect(PodcastDescriptionText.plainText(from: "<p></p> <br> ") == "")
+    }
+
+    @Test func podcastDescriptionRemovesEntityEscapedTags() {
+        #expect(
+            PodcastDescriptionText.plainText(from: "&lt;p&gt;Tom &amp;amp; Jerry&lt;/p&gt;&lt;p&gt;Second&lt;/p&gt;")
+                == "Tom & Jerry\n\nSecond"
+        )
+    }
+
+    @Test func podcastDescriptionDecodesEntitiesOnce() {
+        #expect(
+            PodcastDescriptionText.plainText(from: "Tom &amp; Jerry &#8217;96 &#x2014; classic&hellip;")
+                == "Tom & Jerry \u{2019}96 \u{2014} classic\u{2026}"
+        )
+        #expect(PodcastDescriptionText.plainText(from: "&amp;lt;b&amp;gt; stays literal") == "&lt;b&gt; stays literal")
+    }
+
+    @Test func podcastDescriptionKeepsAngleBracketsThatAreNotTags() {
+        let text = "Scores: 3 < 4, I <3 it, mail <me@example.com>, AT&T"
+        #expect(PodcastDescriptionText.plainText(from: text) == text)
+    }
+
+    @Test func podcastDescriptionCollapsesBlankLineRunsAndNonBreakingSpaces() {
+        #expect(
+            PodcastDescriptionText.plainText(
+                from: "First.\n\n\n\nProducers: A, B\n\n\n\nSponsored at\u{00A0}Claude.ai.\u{00A0} Learn more"
+            ) == "First.\n\nProducers: A, B\n\nSponsored at Claude.ai. Learn more"
+        )
+    }
+
     private func movie(
         isRewatched: Bool = false,
         isListened: Bool = false,

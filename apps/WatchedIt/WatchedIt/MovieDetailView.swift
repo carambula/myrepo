@@ -2119,6 +2119,56 @@ private struct ClosetPicksGuestSourceRow: View {
     }
 }
 
+/// A source card's tappable block: the header row, then the podcast episode
+/// title at full card width so it sits directly above the description.
+private struct SourceCardSummary<Header: View>: View {
+    let episodeTitle: String?
+    @ViewBuilder let header: () -> Header
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+            header()
+            if let episodeTitle {
+                SourceEpisodeTitle(title: episodeTitle)
+            }
+        }
+    }
+}
+
+/// Episode title set at the description's size, so the two read as one block.
+private struct SourceEpisodeTitle: View {
+    let title: String
+
+    static func displayTitle(for episode: PodcastEpisode?) -> String? {
+        guard let title = episode?.title.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { return nil }
+        return title
+    }
+
+    var body: some View {
+        Text(title)
+            .bodyCopy()
+            .fontWeight(.medium)
+            .foregroundColor(DesignSystem.Color.textPrimary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SourceEpisodeDescription: View {
+    let description: String
+    let followsEpisodeTitle: Bool
+
+    var body: some View {
+        Text(description)
+            .bodyCopy()
+            .foregroundColor(DesignSystem.Color.textSecondary)
+            .lineLimit(4)
+            // Under a title, `sm` equals the body copy's line spacing, so the pair reads as one block.
+            .padding(.top, followsEpisodeTitle ? DesignSystem.Spacing.sm : DesignSystem.Spacing.md)
+    }
+}
+
 /// View for displaying source content using new SourceContent schema
 struct SourceContentCardView: View {
     let sourceContent: MovieDetailView.SourceContentSnapshot
@@ -2143,37 +2193,48 @@ struct SourceContentCardView: View {
     }
     
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+        let guests = closetPicksGuests
+        // Closet Picks rows name the episode per guest, so its title stays in the header.
+        let episodeTitle = guests.isEmpty ? SourceEpisodeTitle.displayTitle(for: sourceContent.podcastEpisode) : nil
+        let summary = SourceCardSummary(episodeTitle: episodeTitle) {
+            header(showsEpisodeTitle: !guests.isEmpty)
+        }
+
+        VStack(alignment: .leading, spacing: 0) {
             Group {
                 if let onOpen {
                     Button(action: onOpen) {
-                        header
+                        summary
                     }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                 } else if let podcastDestinationURL {
                     Link(destination: podcastDestinationURL) {
-                        header
+                        summary
                     }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                 } else {
-                    header
+                    summary
                 }
             }
-            if !closetPicksGuests.isEmpty {
-                ClosetPicksGuestSourceRows(guests: closetPicksGuests, onOpenGuest: onOpenGuest)
+            if !guests.isEmpty {
+                ClosetPicksGuestSourceRows(guests: guests, onOpenGuest: onOpenGuest)
+                    .padding(.top, DesignSystem.Spacing.md)
             } else if let description = sourceContent.podcastEpisode?.description, !description.isEmpty {
-                Text(description)
-                    .bodyCopy()
-                    .foregroundColor(DesignSystem.Color.textSecondary)
-                    .lineLimit(4)
+                SourceEpisodeDescription(description: description, followsEpisodeTitle: episodeTitle != nil)
             }
         }
     }
 
-    private var header: some View {
-        HStack(alignment: sourceContent.podcastEpisode != nil || sourceContent.sourceTitle != nil ? .top : .center, spacing: DesignSystem.Spacing.md) {
+    private func header(showsEpisodeTitle: Bool) -> some View {
+        let hasSecondLine: Bool
+        if let episode = sourceContent.podcastEpisode {
+            hasSecondLine = episode.publishDate != nil || showsEpisodeTitle
+        } else {
+            hasSecondLine = sourceContent.sourceTitle != nil
+        }
+        return HStack(alignment: hasSecondLine ? .top : .center, spacing: DesignSystem.Spacing.md) {
                 if sourceContent.sourceType.lowercased() == "podcast" {
                     podcastArtworkView
                 } else if ClosetPicksSource.showsPosterBadge(for: sourceContent.sourceIdentifier) {
@@ -2197,17 +2258,19 @@ struct SourceContentCardView: View {
                     }
 
                     if let episode = sourceContent.podcastEpisode {
-                        Text(episode.title)
-                            .captionMedium()
-                            .fontWeight(.medium)
-                            .foregroundColor(DesignSystem.Color.textSecondary)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            
                         if let publishDate = episode.publishDate {
                             Text(publishDate.formatted(date: .abbreviated, time: .omitted))
                                 .captionMedium()
                                 .foregroundColor(DesignSystem.Color.textSecondary)
+                        }
+
+                        if showsEpisodeTitle {
+                            Text(episode.title)
+                                .captionMedium()
+                                .fontWeight(.medium)
+                                .foregroundColor(DesignSystem.Color.textSecondary)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     } else if let sourceTitle = sourceContent.sourceTitle, !sourceTitle.isEmpty {
                         Text(sourceTitle)
@@ -2274,31 +2337,36 @@ struct LegacySourceCardView: View {
     }
     
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+        let guests = closetPicksGuests
+        // Closet Picks rows name the episode per guest, so its title stays in the header.
+        let episodeTitle = guests.isEmpty ? SourceEpisodeTitle.displayTitle(for: legacySource.podcastEpisode) : nil
+        let summary = SourceCardSummary(episodeTitle: episodeTitle) {
+            header(showsEpisodeTitle: !guests.isEmpty)
+        }
+
+        VStack(alignment: .leading, spacing: 0) {
             Group {
                 if let onOpen {
                     Button(action: onOpen) {
-                        header
+                        summary
                     }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                 } else if legacySource.podcastEpisode != nil, let podcastDestinationURL {
                     Link(destination: podcastDestinationURL) {
-                        header
+                        summary
                     }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                 } else {
-                    header
+                    summary
                 }
             }
-            if !closetPicksGuests.isEmpty {
-                ClosetPicksGuestSourceRows(guests: closetPicksGuests, onOpenGuest: onOpenGuest)
+            if !guests.isEmpty {
+                ClosetPicksGuestSourceRows(guests: guests, onOpenGuest: onOpenGuest)
+                    .padding(.top, DesignSystem.Spacing.md)
             } else if let description = legacySource.podcastEpisode?.description, !description.isEmpty {
-                Text(description)
-                    .bodyCopy()
-                    .foregroundColor(DesignSystem.Color.textSecondary)
-                    .lineLimit(4)
+                SourceEpisodeDescription(description: description, followsEpisodeTitle: episodeTitle != nil)
             }
         }
         .task {
@@ -2310,8 +2378,9 @@ struct LegacySourceCardView: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: legacySource.podcastEpisode != nil ? .top : .center, spacing: DesignSystem.Spacing.md) {
+    private func header(showsEpisodeTitle: Bool) -> some View {
+        let hasSecondLine = legacySource.podcastEpisode.map { $0.publishDate != nil || showsEpisodeTitle } ?? false
+        return HStack(alignment: hasSecondLine ? .top : .center, spacing: DesignSystem.Spacing.md) {
                 if legacySource.podcastEpisode != nil {
                     podcastArtworkView
                 } else if ClosetPicksSource.showsPosterBadge(for: legacySource.sourceIdentifier) {
@@ -2341,12 +2410,14 @@ struct LegacySourceCardView: View {
                                 .foregroundColor(DesignSystem.Color.textSecondary)
                         }
 
-                        Text(episode.title)
-                            .labelMedium()
-                            .fontWeight(.medium)
-                            .foregroundColor(DesignSystem.Color.textSecondary)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if showsEpisodeTitle {
+                            Text(episode.title)
+                                .labelMedium()
+                                .fontWeight(.medium)
+                                .foregroundColor(DesignSystem.Color.textSecondary)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                 }
             }

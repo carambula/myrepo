@@ -136,6 +136,11 @@ test("Letterboxd account lifecycle, retries and isolation", { skip: !database },
   for (let i = 0; i < 2; i++) assert.equal((await run("write", log, user, 409)).error, "uncertain");
   assert.equal(mutations.length, 2);
   assert.equal((await run("status")).pendingChanges, 1);
+  const checked = { operationId: log.operationId, confirmed: true };
+  await run("acknowledge", checked, other, 409);
+  assert.equal((await run("acknowledge", checked)).pendingChanges, 0);
+  assert.equal((await run("write", log, user, 409)).error, "uncertain");
+  assert.equal(mutations.length, 2);
 
   await query("UPDATE letterboxd_links SET expires_at=now()+interval '2 minutes'");
   await run("pause", { paused: true });

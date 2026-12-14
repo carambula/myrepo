@@ -5,7 +5,7 @@ const api = "https://api.letterboxd.com/api/v0";
 export const lid = z.string().regex(/^[A-Za-z0-9]{1,64}$/);
 export const resources = [
   "profile", "relationship", "watchlist", "watched", "likes", "ratings",
-  "diary", "reviews", "lists", "listEntries"
+  "diary", "reviews", "lists", "listEntries", "editorial", "friends", "overlap"
 ] as const;
 export const syncActions = ["watched", "watchlist", "rating", "like"] as const;
 const dependencies: Record<string, string[]> = {
@@ -31,7 +31,12 @@ export function grant(caps: string[], capability: string) {
 
 export function effective(caps: string[]) {
   const eligible = caps.filter(c => !c.startsWith("write:") || dependencies[c.slice(6)]?.every(d => caps.includes(d)));
-  return eligible.filter(c => c !== "twoWay" || syncActions.some(a => eligible.includes(`write:${a}`)));
+  return eligible.filter(c => {
+    if (c === "twoWay") return syncActions.some(a => eligible.includes(`write:${a}`));
+    if (c === "write:review") return eligible.includes("write:log") || eligible.includes("write:editLog");
+    if (c === "listEntries") return eligible.includes("lists");
+    return true;
+  });
 }
 
 export function partnerConfig(env = process.env) {

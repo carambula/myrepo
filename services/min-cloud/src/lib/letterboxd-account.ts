@@ -168,6 +168,19 @@ export function read(user: string, config: PartnerConfig, input: Parameters<type
   });
 }
 
+// A member may clear the pending indicator after checking Letterboxd. Keep
+// the reservation so replaying the same operation still cannot send it again.
+export async function acknowledge(user: string, config: PartnerConfig | null, operationId: string) {
+  await locked(user, async (db, link) => {
+    check(link, 409, "not_connected");
+    const result = await db.query(
+      `UPDATE letterboxd_operations SET state='reviewed'
+       WHERE link_id=$1 AND operation_id=$2 AND state IN ('uncertain','reviewed')`, [link.link_id, operationId]);
+    check(result.rowCount, 409, "not_pending");
+  });
+  return status(user, config);
+}
+
 export async function write(user: string, config: PartnerConfig, input: Write) {
   const reserved = await locked(user, async (db, link) => {
     active(link);
@@ -192,10 +205,12 @@ export async function write(user: string, config: PartnerConfig, input: Write) {
   // The reservation must survive a crash, a lost response or a failed COMMIT.
   return locked(user, async (db, link) => {
     const keys = [reserved.linkId, input.operationId];
+    const pending = await db.query(
+      `SELECT 1 FROM letterboxd_operations WHERE link_id=$1 AND operation_id=$2 AND state='uncertain'`, keys);
+    check(pending.rowCount && link?.link_id === reserved.linkId, 409, "not_pending");
     let sent = false;
     try {
       active(link);
-      check(link.link_id === reserved.linkId, 409, "connection_changed");
       const ctx = await context(db, config, link);
       allowWrite(ctx.capabilities, link.two_way, input);
       const plan = await prepare(ctx, input);

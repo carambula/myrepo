@@ -2,7 +2,7 @@ import { z } from "zod";
 import { type Call, check, grant, hash, lid, resources } from "./letterboxd.js";
 
 export const readInput = z.strictObject({
-  resource: z.enum(resources), filmId: lid.optional(), listId: lid.optional(),
+  resource: z.enum(resources), filmId: lid.optional(), listId: lid.optional(), friendId: lid.optional(),
   tmdbId: z.string().regex(/^[1-9]\d{0,9}$/).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(25),
   cursor: z.string().min(1).max(2048).optional()
@@ -51,6 +51,12 @@ const entry = z.object({
   notesLbml: z.string().nullish(), containsSpoilers: z.boolean().optional()
 });
 const page = z.object({ items: z.array(z.unknown()), next: z.string().nullish() });
+const news = z.object({ title: z.string(), url: z.url() });
+const activity = z.object({
+  member: z.object({ id: lid, username: z.string().regex(/^[a-zA-Z0-9_]{2,15}$/) }),
+  whenCreated: z.string(), type: z.string()
+});
+const friendship = z.object({ blocking: z.boolean(), blockedBy: z.boolean(), following: z.boolean() });
 
 export function decode<T>(schema: z.ZodType<T>, raw: unknown) {
   const parsed = schema.safeParse(raw);
@@ -91,6 +97,7 @@ function ownRelationship(ctx: Context, f: z.infer<typeof filmWithRelationships>)
 export async function currentRelationship(ctx: Context, id: string, watchlistAllowed: boolean) {
   check(watchlistAllowed, 403, "private");
   const data = decode(page, await ctx.call(`/films?filmId=${encodeURIComponent(id)}`));
+  check(data.items.length === 1, 409, "film_unavailable");
   const f = decode(filmWithRelationships, data.items[0]);
   check(id.startsWith("tmdb:") || f.id === id, 409, "film_mismatch");
   const result = ownRelationship(ctx, f);
@@ -103,7 +110,8 @@ function logItem(ctx: Context, raw: unknown) {
   if (l.owner.id !== ctx.memberId || l.privacyPolicy === "Draft" ||
       (l.privacyPolicy !== "Anyone" && !ctx.capabilities.includes("private"))) return;
   return {
-    id: l.id, film: summary(l.film ?? l.production), version: version(ctx, ["log", l.id, l.whenUpdated]),
+    id: l.id, film: summary(l.film ?? l.production),
+    version: version(ctx, ["log", l.id, l.whenUpdated, l.privacyPolicy]),
     privacyPolicy: l.privacyPolicy, rating: halfStars(l.rating),
     ...(ctx.capabilities.includes("diary") && { diaryDetails: l.diaryDetails ?? null }),
     ...(ctx.capabilities.includes("reviews") && { reviewUrl: l.review ? `https://boxd.it/${l.id}` : null }),
@@ -118,7 +126,7 @@ function listItem(ctx: Context, raw: unknown) {
   return {
     id: l.id, name: l.name, ranked: l.ranked, filmCount: l.filmCount,
     published: l.published, sharePolicy: l.sharePolicy,
-    version: version(ctx, ["list", l.id, l.version, l.whenUpdated])
+    version: version(ctx, ["list", l.id, l.version, l.whenUpdated, l.published, l.sharePolicy])
   };
 }
 
@@ -146,6 +154,48 @@ export async function readPartner(ctx: Context, input: z.infer<typeof readInput>
   }
   const params = new URLSearchParams({ perPage: String(limit) });
   if (cursor) params.set("cursor", cursor);
+  if (resource === "editorial") {
+    const data = decode(page, await ctx.call(`/news?${params}`));
+    const items = data.items.flatMap(raw => {
+      const { title, url } = decode(news, raw);
+      const link = new URL(url);
+      if (link.origin !== "https://letterboxd.com" || link.username || link.password) return [];
+      return [{ id: hash(url), title, url }];
+    });
+    return { items, next: data.next ?? null };
+  }
+  if (resource === "friends") {
+    // Only authenticated network activity, without paid filters, text, ratings or a local copy.
+    params.append("where", "NotIncomingActivity");
+    params.append("where", "NotOwnActivity");
+    params.set("excludeMemberFilmRelationships", "true");
+    const data = decode(page, await ctx.call(`/member/${ctx.memberId}/activity?${params}`));
+    const items = data.items.flatMap(raw => {
+      const result = activity.safeParse(raw);
+      if (!result.success || result.data.member.id === ctx.memberId) return [];
+      const { member, whenCreated, type } = result.data;
+      return [{ id: hash(JSON.stringify([member.id, type, whenCreated])), friendId: member.id,
+        title: `@${member.username}`, type, whenCreated, url: `https://letterboxd.com/${member.username}/` }];
+    });
+    return { items, next: data.next ?? null };
+  }
+  if (resource === "overlap") {
+    grant(ctx.capabilities, "watchlist");
+    const { friendId } = input;
+    check(friendId && friendId !== ctx.memberId, 400, "friend_required");
+    check(me.watchlistAllowed, 403, "private");
+    const friend = decode(friendship, await ctx.call(`/member/${friendId}/me`));
+    check(friend.following && !friend.blocking && !friend.blockedBy, 403, "not_available");
+    params.set("member", ctx.memberId);
+    params.set("memberRelationship", "InWatchlist");
+    const data = decode(page, await ctx.call(`/member/${friendId}/watchlist?${params}`));
+    const items = data.items.flatMap(raw => {
+      const f = decode(filmWithRelationships, raw);
+      return ownRelationship(ctx, f)?.inWatchlist ?
+        [{ id: f.id, title: f.name, url: `https://boxd.it/${f.id}` }] : [];
+    });
+    return { items, next: data.next ?? null };
+  }
   let path: string;
   let project: (raw: unknown) => object | undefined;
   if (resource === "listEntries") {
@@ -182,7 +232,8 @@ export async function readPartner(ctx: Context, input: z.infer<typeof readInput>
     project = raw => {
       const f = decode(filmWithRelationships, raw);
       const rel = ownRelationship(ctx, f);
-      if (!rel) return;
+      if (!rel || (resource === "watchlist" && !rel.inWatchlist) || (resource === "watched" && !rel.watched) ||
+          (resource === "likes" && !rel.liked) || (resource === "ratings" && rel.rating === null)) return;
       if (resource === "ratings") return { ...summary(f), rating: rel.rating };
       return summary(f);
     };

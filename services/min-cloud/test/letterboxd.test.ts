@@ -110,6 +110,38 @@ test("diary is owner-only, paginated and does not leak private, draft or review 
   assert.throws(() => readInput.parse({ resource: "diary", member: "other" }));
 });
 
+test("discovery is grant-scoped, link-only and respects watchlist visibility and blocks", async () => {
+  const ctx = context(undefined);
+  let blocked = true;
+  ctx.call = async path => {
+    if (path === "/me") return me;
+    if (path === "/member/friend/me") return { blocking: false, blockedBy: blocked, following: true };
+    if (path.startsWith("/news?")) return { items: [
+      { title: "Story", url: "https://letterboxd.com/journal/example/", longDescription: "hidden" },
+      { title: "Offsite", url: "https://example.org" }
+    ] };
+    if (path.startsWith("/member/mine/activity?")) return { items: [
+      { member: { id: "friend", username: "someone" }, whenCreated: "2026-01-01",
+        type: "ReviewActivity", review: "hidden" }
+    ] };
+    assert(path.startsWith("/member/friend/watchlist?"));
+    return { items: [true, false].map(inWatchlist => ({
+      ...film, relationships: [{ relationship: { ...rel, inWatchlist } }]
+    })) };
+  };
+  for (const resource of ["friends", "editorial"]) {
+    const input = readInput.parse({ resource });
+    await assert.rejects(readPartner(context(null, ["profile"]), input), /not_granted/);
+    const page = await readPartner(ctx, input);
+    assert.equal(page.items.length, 1);
+    assert(!JSON.stringify(page).includes("hidden"));
+  }
+  const input = readInput.parse({ resource: "overlap", friendId: "friend" });
+  await assert.rejects(readPartner(ctx, input), /not_available/);
+  blocked = false;
+  assert.deepEqual((await readPartner(ctx, input)).items, [{ id: "abc", title: "Film", url: "https://boxd.it/abc" }]);
+});
+
 test("list ownership, entry spoilers, positions and native version are enforced", async () => {
   const ctx = context(undefined);
   ctx.call = async path => {
@@ -147,4 +179,45 @@ test("writes reject unconfirmed, out-of-range, off-grant, extra and echo inputs"
   const review = writeInput.parse({ ...base, action: "log", privacyPolicy: "Anyone",
     review: { text: "I wrote this", containsSpoilers: true } });
   assert.throws(() => allowWrite(["write:log"], [], review), /not_granted/);
+});
+
+test("confirmed film mutations use dedicated endpoints, calendar days and exact half-stars", async () => {
+  const ctx = context({ items: [{ ...film, relationships: [{ relationship: rel }] }] });
+  const page = await readPartner(ctx, readInput.parse({ resource: "relationship", filmId: film.id }));
+  const base = { operationId: randomUUID(), confirmed: true, filmId: film.id,
+    baseVersion: (page.items[0] as { version: string }).version };
+  for (const [action, value, path, body] of [
+    ["watched", false, "watch", { watched: false }],
+    ["like", true, "like", { liked: true }],
+    ["watchlist", true, "watchlist", { inWatchlist: true }],
+    ["rating", null, "rate", { rating: null }],
+    ["rating", 1, "rate", { rating: 0.5 }]
+  ]) {
+    const input = writeInput.parse({ ...base, action, value });
+    const plan = await prepare(ctx, input);
+    assert.deepEqual(plan, { method: "PATCH", path: `/me/${path}/abc`, body, remoteId: film.id });
+  }
+  const diaryDetails = { diaryDate: "2024-02-29", rewatch: true };
+  const review = { text: "Explicit review", containsSpoilers: true };
+  const input = writeInput.parse({ ...base, action: "log", privacyPolicy: "You", diaryDetails, rating: 7, review });
+  assert.throws(() => allowWrite(["write:log", "write:review"], [], input), /not_granted/);
+  const plan = await prepare(ctx, input);
+  assert.equal(plan.path, "/log-entries");
+  assert.deepEqual(JSON.parse(JSON.stringify(plan.body)), { filmId: film.id, diaryDetails, review,
+    rating: 3.5, privacyPolicy: "You" });
+  assert.equal(writeId(input, plan, { id: "newLog" }), "newLog");
+  assert.throws(() => writeInput.parse({ ...input, diaryDetails: { diaryDate: "2025-02-29", rewatch: true } }));
+});
+
+test("visibility changes invalidate a previously previewed diary edit even if timestamp is unchanged", async () => {
+  const item = { id: "Log", production: film, owner: me.member, whenUpdated: "2026-01-01",
+    privacyPolicy: "You", diaryDetails: { diaryDate: "2025-02-02", rewatch: false } };
+  const ctx = context(undefined, [...resources, "private"]);
+  ctx.call = async path => path === "/me" ? me : path === "/log-entry/Log" ? item : { items: [item] };
+  const page = await readPartner(ctx, readInput.parse({ resource: "diary" }));
+  const edit = writeInput.parse({ action: "editLog", logId: item.id, operationId: randomUUID(),
+    confirmed: true, baseVersion: (page.items[0] as { version: string }).version, tags: ["personal"] });
+  assert.equal((await prepare(ctx, edit)).path, "/log-entry/Log");
+  item.privacyPolicy = "Anyone";
+  await assert.rejects(prepare(ctx, edit), /conflict/);
 });

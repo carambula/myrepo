@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireUser, type AuthUser } from "../auth.js";
 import { check, consent, partnerConfig, PartnerError, syncActions } from "../lib/letterboxd.js";
 import {
-  disconnect, exchange, read, settings, startLink, status, write
+  acknowledge, disconnect, exchange, read, settings, startLink, status, write
 } from "../lib/letterboxd-account.js";
 import { readInput } from "../lib/letterboxd-read.js";
 import { writeInput } from "../lib/letterboxd-write.js";
@@ -51,6 +51,10 @@ router.get("/read/:resource", async (req, res) => {
 });
 router.post("/write", async (req, res) => {
   res.json(await write(user(req), enabled(), writeInput.parse(req.body)));
+});
+router.post("/acknowledge", async (req, res) => {
+  const input = z.strictObject({ operationId: z.uuid(), confirmed: z.literal(true) }).parse(req.body);
+  res.json(await acknowledge(user(req), partnerConfig(), input.operationId));
 });
 
 // Body-parser errors can contain the raw authorization code. Never forward

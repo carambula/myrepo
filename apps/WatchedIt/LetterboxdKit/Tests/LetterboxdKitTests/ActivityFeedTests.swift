@@ -110,6 +110,15 @@ final class ActivityFeedTests: XCTestCase {
         XCTAssertEqual(LetterboxdActivityFeed.newEntries(rows, excluding: [diary, second, review]), [rows[0]])
     }
 
+    func testRollingFeedDoesNotReplaceFirstWatchWithSameDayRewatch() throws {
+        let rows = try feed.parse(rss(watch(2))).preview.rows
+        var first = LetterboxdEntry(kind: "diary", title: "Film & Co", year: 1961)
+        first.uri = "https://boxd.it/movie"
+        first.date = "2024-02-29"
+        XCTAssertEqual(LetterboxdActivityFeed.newEntries(rows, excluding: [first]), rows)
+        XCTAssertTrue(LetterboxdActivityFeed.newEntries(rows, excluding: [first] + rows).isEmpty)
+    }
+
     func testNumberedPermalinksAndFilmIdentity() throws {
         let rows = try feed.parse(rss(watch(3) + watch(2))).preview.rows
         XCTAssertEqual(LetterboxdActivityFeed.newEntries(rows, excluding: [rows[1]]), [rows[0]])

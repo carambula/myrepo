@@ -94,7 +94,7 @@ public struct LetterboxdActivityFeed: Sendable {
                 if seen.insert(uri).inserted { activity.lists.append(ListLink(title: title, url: url)) }
             } else if parts[1] == "film", parts.count == 3 || (parts.count == 4 && (Int(parts[3]) ?? 0) > 0),
                       let row = entry(fields, uri: uri) {
-                if seen.insert(row.id).inserted { activity.preview.rows.append(row) }
+                if seen.insert(row.date + uri).inserted { activity.preview.rows.append(row) }
             } else {
                 skipped += 1
             }
@@ -130,10 +130,11 @@ public struct LetterboxdActivityFeed: Sendable {
         return rows.reversed().filter { row in
             guard var day = byDay[row.date] else { return true }
             if day.contains(where: { $0.uri == row.uri }) { return false }
+            // A rolling feed may only contain the rewatch, while the ZIP has the first watch.
             var matched = false
             for kind in ["diary", "reviews"] {
                 if let index = day.firstIndex(where: {
-                    $0.kind == kind && !isActivityLink($0.uri) && sameFilm(row, $0)
+                    $0.kind == kind && $0.rewatch == row.rewatch && sameFilm(row, $0) && !isActivityLink($0.uri)
                 }) {
                     day.remove(at: index)
                     matched = true

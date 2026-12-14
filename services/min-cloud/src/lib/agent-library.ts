@@ -53,23 +53,32 @@ export async function loadLibrary(db: PoolClient, userId: string, app: string, w
 // Resolve external ids before calling the same engine as the local gateway.
 // Looking up a catalog entry must not itself put it into a user's library.
 export async function resolveInput(db: PoolClient, library: Library, name: string, input: Input) {
-  if (name === "follow_podcast" && input.feedURL) {
-    const known = library.podcasts.find((p: Input) => p.feedURL === input.feedURL);
+  if (name === "follow_podcast") {
+    const known = library.podcasts.find(p => (input.feedURL && p.feedURL === input.feedURL) || p.id === input.id);
     if (known) return { ...input, id: known.id };
-    const { rows } = await db.query("SELECT id, title, author, artwork_url FROM pod_podcasts WHERE feed_url = $1", [input.feedURL]);
+    const { rows } = await db.query(
+      `SELECT id, title, author, artwork_url, feed_url FROM pod_podcasts
+       WHERE feed_url = $1 OR ($1 IS NULL AND id = $2)
+         OR ($1 IS NULL AND $2 IS NULL AND lower(title) = lower($3)) ORDER BY id LIMIT 8`,
+      [input.feedURL ?? null, input.id ?? null, input.title ?? null]
+    );
+    if (rows.length > 1) throw new AgentError("ambiguous", "Specify a podcast id or feed URL.", 409, { candidates: rows });
     const podcast = rows[0];
+    if (!podcast && !input.feedURL) return input;
     return {
-      title: podcast?.title, author: podcast?.author, artworkURL: podcast?.artwork_url,
+      title: podcast?.title, author: podcast?.author, artworkURL: podcast?.artwork_url, feedURL: podcast?.feed_url,
       ...input, id: podcast?.id ?? input.id ?? podcastIdFromFeed(String(input.feedURL))
     };
   }
   if (name !== "get_movie" && !name.startsWith("set_movie_") && name !== "upsert_movie") return input;
   const id = input.id ?? input.tmdbId;
   if (!id && !input.title) return input;
-  const local = library.movies.some((m: Input) => id != null
+  const local = library.movies.find(m => id != null
     ? m.id === id || (m.tmdbId != null && String(m.tmdbId) === String(id))
-    : String(m.title).toLowerCase().includes(String(input.title).toLowerCase()) && (!input.year || m.year === input.year));
-  if (local) return input;
+    : (name === "upsert_movie"
+      ? m.title.toLowerCase() === String(input.title).toLowerCase()
+      : m.title.toLowerCase().includes(String(input.title).toLowerCase())) && (!input.year || m.year === input.year));
+  if (local) return id != null ? { ...input, id: local.id } : input;
   const { rows } = await db.query(
     `SELECT id, title, year, tmdb_id AS "tmdbId", COALESCE(overview, '') AS overview
      FROM mov_movies
@@ -79,14 +88,14 @@ export async function resolveInput(db: PoolClient, library: Library, name: strin
     [id ?? null, input.title ?? null, input.year ?? null]
   );
   const exact = rows.filter(row => row.title.toLowerCase() === String(input.title).toLowerCase());
-  const matches = exact.length || name === "upsert_movie" ? exact : rows;
+  const matches = id == null && (exact.length || name === "upsert_movie") ? exact : rows;
   if (matches.length > 1) throw new AgentError("ambiguous", "Specify a movie id or year.", 409, { candidates: matches });
   const movie = matches[0];
   if (!movie) return input;
   if (name === "upsert_movie") return { ...movie, ...input, id: movie.id };
   library.movies.push({ ...movie, isWatched: false, isSaved: false, isRewatched: false, isListened: false,
     isOwnedDisc: false, notes: null, rating: null });
-  return { id: movie.id };
+  return { ...input, id: movie.id };
 }
 
 export async function saveLibrary(db: PoolClient, userId: string, app: string, library: Library, changes: string[]) {

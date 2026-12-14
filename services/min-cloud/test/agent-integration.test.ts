@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { test } from "node:test";
 import express from "express";
 import { remoteClient, runAction } from "../public/min-agent.mjs";
@@ -13,10 +16,12 @@ test("standalone CLI against the agent router and PostgreSQL", { skip: !database
   const { default: router } = await import("../src/routes/agent.js");
   const server = express().use(express.json()).use(router).listen(0, "127.0.0.1");
   const users: string[] = [];
+  const catalogId = randomUUID();
   t.after(async () => {
     server.close();
     await query("DELETE FROM agent_audit WHERE connection_id IN (SELECT id FROM agent_connections WHERE user_id = ANY($1))", [users]);
     await query("DELETE FROM users WHERE id = ANY($1)", [users]);
+    await query("DELETE FROM mov_movies WHERE id = $1", [catalogId]);
     await closePool();
   });
   await once(server, "listening");
@@ -49,6 +54,10 @@ test("standalone CLI against the agent router and PostgreSQL", { skip: !database
   const read = remoteClient(base, reader.token);
   const otherClient = remoteClient(base, otherAgent.token);
   const run = (...argv: string[]) => runAction(client, argv);
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    fileURLToPath(new URL("../public/min-agent.mjs", import.meta.url)), "catalog", "mov"
+  ], { env: { MIN_AGENT_TOKEN: reader.token, MIN_AGENT_URL: base } });
+  assert.ok(JSON.parse(stdout).tools.every(tool => tool.kind === "read" && tool.app === "mov"));
   assert.equal((await request(writer.token, connections, "POST", {})).status, 401);
   assert.equal((await request(other, `${connections}/${writer.connection.id}`, "DELETE")).status, 404);
   assert.equal((await request(owner, connections).then(r => r.text())).includes(writer.token), false);
@@ -64,9 +73,14 @@ test("standalone CLI against the agent router and PostgreSQL", { skip: !database
   assert.equal(saved.movie.isWatched, true);
   await run("undo", "--undo-id", saved.undoId);
   await run("undo", "--undo-id", movie.undoId);
+  await query("INSERT INTO mov_movies(id,title) VALUES ($1,$2)", [catalogId, "Catalog movie"]);
+  const fromCatalog = await run("mov", "set-movie-saved", "--id", catalogId, "--saved", "true");
+  assert.equal(fromCatalog.movie.isSaved, true);
+  await run("undo", "--undo-id", fromCatalog.undoId);
   assert.equal((await run("mov", "export-mov-library")).library.movies.length, 0);
   const follow = await run("pod", "follow-podcast", "--feed-url", "https://example.invalid/feed", "--title", "Show");
   await run("pod", "update-podcast", "--id", follow.podcast.id, "--notifications-enabled", "true");
+  await assert.rejects(run("undo", "--undo-id", follow.undoId), { code: "conflict" });
   assert.equal((await run("pod", "list-podcasts")).podcasts[0].notificationsEnabled, true);
   await run("pod", "record-podcast-listen", "--episode-title", "Pilot", "--playback-position", "13");
   assert.equal((await run("pod", "list-listening-history")).history[0].playbackPosition, 13);

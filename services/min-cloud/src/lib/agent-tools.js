@@ -43,10 +43,10 @@ export function importSnapshot(library, data, apps = Object.keys(APP_FIELDS)) {
 }
 
 function normalize(value) {
-  return String(value || '')
-    .toLowerCase()
+  const text = String(value || '').trim().toLowerCase();
+  return text
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
+    .trim() || text;
 }
 
 function includesQuery(haystack, query) {
@@ -113,9 +113,6 @@ function movieMatches(movie, input) {
       return false;
     }
     return true;
-  }
-  if (input.year != null && movie.year != null && Number(movie.year) === Number(input.year) && !input.id) {
-    return false;
   }
   return false;
 }
@@ -230,6 +227,7 @@ export const toolHandlers = {
     const existing = matches.length && uniqueMatch(matches, () => true, 'movie');
     if (existing) {
       const before = { ...existing };
+      existing.title = input.title;
       if (input.overview != null) existing.overview = input.overview;
       if (input.year != null) existing.year = input.year;
       if (input.tmdbId != null) existing.tmdbId = input.tmdbId;
@@ -261,6 +259,9 @@ export const toolHandlers = {
       isListened: input.listened ?? false,
       isOwnedDisc: input.owned ?? false,
     };
+    if (library.movies.some(item => item.id === movie.id)) {
+      throw new AgentError('conflict', 'Movie id already exists. Supply that id to edit it.', 409);
+    }
     library.movies.push(movie);
     return {
       result: { movie, created: true },
@@ -348,7 +349,8 @@ export const toolHandlers = {
   },
 
   record_podcast_listen(library, input = {}) {
-    const episodeID = input.episodeID || slugId('ep', input.episodeTitle);
+    const episodeID = input.episodeID || slugId('ep',
+      [input.podcastID || input.podcastTitle, input.episodeTitle].filter(Boolean).join(' '));
     const existing = library.listeningHistory.find((entry) => entry.episodeID === episodeID);
     const incoming = {
       episodeID,
@@ -358,7 +360,7 @@ export const toolHandlers = {
       feedURL: input.feedURL ?? existing?.feedURL ?? '',
       duration: input.duration ?? existing?.duration ?? 0,
       playbackPosition: input.playbackPosition ?? existing?.playbackPosition ?? 0,
-      isPlayed: input.isPlayed ?? true,
+      isPlayed: input.isPlayed ?? (input.playbackPosition == null ? true : existing?.isPlayed ?? false),
       lastListenedAt: new Date().toISOString(),
     };
     if (existing) {
@@ -471,7 +473,7 @@ export const toolHandlers = {
       result: { watchState: incoming },
       before: { watchState: [] },
       after: { watchState: [{ ...incoming }] },
-      summary: `Marked ${incoming.title} watched`,
+      summary: `Recorded watch state for ${incoming.title}`,
     };
   },
 

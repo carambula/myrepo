@@ -108,14 +108,14 @@ const timerFields = {
 const bikeFields = {
   name: { type: 'string' },
   tireWidthMM: { type: 'number', exclusiveMinimum: 0 },
-  bikeType: { type: 'string', enum: ['road', 'gravel', 'mountain', 'fat'] },
+  bikeType: { type: 'string', enum: ['road', 'gravel', 'mountain', 'mountainXC', 'mountainTrail', 'mountainEnduro', 'fat'] },
   bikeWeightKg: { type: 'number', exclusiveMinimum: 0 },
   notes: { type: 'string' },
 };
 const rideFields = {
   distanceKm: { type: 'number', exclusiveMinimum: 0 },
   date: { type: 'string', description: 'ISO-8601 date. Defaults to now.' },
-  bikeId: { type: 'string' },
+  bikeId: { type: ['string', 'null'] },
   notes: { type: 'string' },
 };
 
@@ -207,7 +207,7 @@ export const TOOLS = [
     kind: 'read',
     scopes: [readScope('mov')],
     description:
-      'List movies in the user library. Filter by saved, rewatched (watched), listened, owned, or want (saved and not owned). Defaults to saved + rewatched + owned.',
+      'List movies in the user library. Filter by saved, watched, rewatched, listened, owned, or want (saved and not owned). Defaults to saved + rewatched + owned.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -228,7 +228,7 @@ export const TOOLS = [
     app: 'mov',
     kind: 'read',
     scopes: [readScope('mov')],
-    description: 'Search the movie catalog by title, year, or id.',
+    description: 'Search known movies in this library by title, year, or id.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -333,14 +333,14 @@ export const TOOLS = [
     kind: 'write',
     scopes: [writeScope('mov')],
     description:
-      'Add or update a movie in the library and optionally mark it saved or rewatched. Use when the title is not already in the catalog.',
+      'Add or update a library movie. Supply its id and title for edits. Set rating or notes to null to clear.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string' },
         title: { type: 'string' },
-        year: { type: 'integer' },
-        tmdbId: { type: 'integer' },
+        year: { type: 'integer', minimum: 1, maximum: 9999 },
+        tmdbId: { type: 'integer', minimum: 1, maximum: 2147483647 },
         overview: { type: 'string' },
         saved: { type: 'boolean' },
         watched: { type: 'boolean' },
@@ -578,7 +578,7 @@ export const TOOLS = [
     app: 'spin',
     kind: 'read',
     scopes: [readScope('spin')],
-    description: 'List saved bikes and wheelsets.',
+    description: 'List saved bikes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -668,7 +668,7 @@ export const TOOLS = [
     app: 'fit',
     kind: 'write',
     scopes: [writeScope('fit')],
-    description: 'Start a saved timer by id or title. Reversible via undo (cancels the pending start).',
+    description: 'Mark a saved timer active by id or title. Does not start a device timer.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -698,9 +698,22 @@ export const TOOLS = [
   },
 ];
 
-// Every bounded collection has a way to page beyond the initial result.
+// Keep identifier alternatives discoverable by clients as well as validated.
+const selectors = {
+  get_movie: ['id', 'title'], set_movie_saved: ['id', 'title'], set_movie_owned: ['id', 'title'],
+  set_movie_rewatched: ['id', 'title'], set_movie_listened: ['id', 'title'],
+  follow_podcast: ['id', 'title', 'feedURL'], unfollow_podcast: ['id', 'title', 'feedURL'],
+  subscribe_channel: ['channelID', 'title'], unsubscribe_channel: ['channelID', 'title'],
+  set_video_watch_state: ['videoID', 'title'], set_race_status: ['raceId', 'name'],
+  start_timer: ['id', 'title'], delete_timer: ['id', 'title'],
+};
 for (const tool of TOOLS) {
   const fields = tool.inputSchema.properties;
+  if (Object.hasOwn(selectors, tool.name)) {
+    tool.inputSchema.anyOf = selectors[tool.name].map(key => ({ required: [key] }));
+  }
+  if (tool.name.startsWith('update_')) tool.inputSchema.minProperties = 2;
+  if (tool.name.startsWith('delete_')) fields.confirm.const = true;
   if (fields.limit && tool.app) fields.offset = { type: 'integer', minimum: 0, default: 0 };
 }
 
@@ -709,6 +722,9 @@ export function validateInput(tool, input) {
   const fail = message => { throw new AgentError('invalid_input', message); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Expected an object.');
   const { properties, required = [] } = tool.inputSchema;
+  if (tool.inputSchema.anyOf && !selectors[tool.name].some(key => Object.hasOwn(input, key))) {
+    fail(`Provide ${selectors[tool.name].join(' or ')}.`);
+  }
   for (const key of required) {
     if (!Object.hasOwn(input, key)) fail(`Missing ${key}.`);
   }
@@ -725,11 +741,13 @@ export function validateInput(tool, input) {
     });
     if (!valid || (typeof value === 'string' && key !== 'notes' && !value.trim())
         || (field.enum && !field.enum.includes(value))
-        || value < field.minimum || value > field.maximum || value <= field.exclusiveMinimum) {
+        || (field.minimum != null && value < field.minimum)
+        || (field.maximum != null && value > field.maximum)
+        || (field.exclusiveMinimum != null && value <= field.exclusiveMinimum)) {
       fail(`Invalid ${key}. Expected ${types.join(' or ')} within the documented limits.`);
     }
   }
-  if (tool.name.startsWith('update_') && Object.keys(input).length < 2) fail('Supply a change.');
+  if (Object.keys(input).length < tool.inputSchema.minProperties) fail('Supply a change.');
   if (input.date && !Number.isFinite(Date.parse(input.date))) fail('Invalid date.');
   if (tool.name.startsWith('delete_') && input.confirm !== true) {
     throw new AgentError('confirmation_required', 'Deletion requires confirm=true.');

@@ -25,6 +25,7 @@ struct LetterboxdSettingsView: View {
         List {
             Section {
                 NavigationLink("Paste a link or open bookmarks") { LetterboxdBookmarksView() }
+                NavigationLink("Discover on Letterboxd") { LetterboxdDiscoveryView() }
                 NavigationLink("My recent activity") { LetterboxdActivityView() }
                 if MinCloudSettings.isSignedIn {
                     NavigationLink("Connected account") { LetterboxdPartnerView() }

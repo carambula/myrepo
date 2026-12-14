@@ -4920,8 +4920,8 @@ struct AccountSheetView: View {
                 .designSystemGroupedListRow()
 
                 Section("Letterboxd") {
-                    NavigationLink(destination: LetterboxdBookmarksView()) {
-                        accountActionRowLabel("Paste link & bookmarks", systemImage: "link")
+                    NavigationLink(destination: LetterboxdSettingsView()) {
+                        accountActionRowLabel("Films, imports & links", systemImage: "film")
                     }
                 }
                 .designSystemGroupedListRow()

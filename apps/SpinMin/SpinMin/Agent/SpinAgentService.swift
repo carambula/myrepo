@@ -49,26 +49,34 @@ final class SpinAgentService {
         let bikes = try bikes(context: context)
         let rides = try context.fetch(FetchDescriptor<RideLog>(sortBy: [SortDescriptor(\.rideDate, order: .reverse)]))
         let formatter = ISO8601DateFormatter()
-        let payload: [String: Any] = [
-            "bikes": bikes.map { bike -> [String: Any] in
-                [
-                    "id": bike.id.uuidString,
-                    "name": bike.name,
-                    "bikeType": String(describing: bike.bikeType),
-                    "tireWidthMM": bike.tireWidthMM,
-                    "bikeWeightKg": bike.bikeWeightKg as Any,
-                    "notes": bike.notes
-                ]
-            },
-            "rides": rides.map { ride -> [String: Any] in
-                [
-                    "id": ride.id.uuidString,
-                    "distanceKm": ride.distanceKm,
-                    "date": formatter.string(from: ride.rideDate),
-                    "bikeId": ride.bikeConfiguration?.id.uuidString as Any,
-                    "notes": ride.notes
-                ]
+        let bikeRows: [[String: Any]] = bikes.map { bike in
+            var row: [String: Any] = [
+                "id": bike.id.uuidString,
+                "name": bike.name,
+                "bikeType": String(describing: bike.bikeType),
+                "tireWidthMM": bike.tireWidthMM,
+                "notes": bike.notes
+            ]
+            if let bikeWeightKg = bike.bikeWeightKg {
+                row["bikeWeightKg"] = bikeWeightKg
             }
+            return row
+        }
+        let rideRows: [[String: Any]] = rides.map { ride in
+            var row: [String: Any] = [
+                "id": ride.id.uuidString,
+                "distanceKm": ride.distanceKm,
+                "date": formatter.string(from: ride.rideDate),
+                "notes": ride.notes
+            ]
+            if let bikeId = ride.bikeConfiguration?.id.uuidString {
+                row["bikeId"] = bikeId
+            }
+            return row
+        }
+        let payload: [String: Any] = [
+            "bikes": bikeRows,
+            "rides": rideRows
         ]
         return try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
     }

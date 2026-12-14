@@ -1,5 +1,5 @@
 import SwiftUI
-#if os(iOS)
+#if canImport(UIKit)
 import UIKit
 #endif
 #if os(macOS)
@@ -83,7 +83,9 @@ public struct AgentSettingsView: View {
                 ) {
                     Text(issuedToken)
                         .font(.footnote.monospaced())
+                        #if os(iOS) || os(macOS) || os(tvOS)
                         .textSelection(.enabled)
+                        #endif
                     Button(copied ? "Copied" : "Copy on-device token") {
                         copyToPasteboard(issuedToken)
                         copied = true
@@ -97,20 +99,7 @@ public struct AgentSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(connections) { connection in
-                    VStack(alignment: .leading, spacing: MinSpacing.xs) {
-                        Text(connection.name)
-                        Text("\(connection.permissionLabel)\(AgentSecurity.metadataSeparator)\(connection.isRevoked ? "Revoked" : "Active")")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .swipeActions {
-                        if !connection.isRevoked {
-                            Button("Revoke", role: .destructive) {
-                                AgentConnectionStore.shared.revoke(id: connection.id)
-                                reload()
-                            }
-                        }
-                    }
+                    connectionRow(connection)
                 }
             }
 
@@ -148,6 +137,36 @@ public struct AgentSettingsView: View {
             return "Undo reverses the most recent agent write in \(app.displayName). Library JSON can be imported with min-agent import-library."
         }
         return parts.joined(separator: AgentSecurity.metadataSeparator)
+    }
+
+    @ViewBuilder
+    private func connectionRow(_ connection: AgentConnection) -> some View {
+        let row = VStack(alignment: .leading, spacing: MinSpacing.xs) {
+            Text(connection.name)
+            Text("\(connection.permissionLabel)\(AgentSecurity.metadataSeparator)\(connection.isRevoked ? "Revoked" : "Active")")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        // swipeActions is unavailable on tvOS; use a context menu there instead.
+        #if os(tvOS)
+        row.contextMenu {
+            if !connection.isRevoked {
+                Button("Revoke", role: .destructive) {
+                    AgentConnectionStore.shared.revoke(id: connection.id)
+                    reload()
+                }
+            }
+        }
+        #else
+        row.swipeActions {
+            if !connection.isRevoked {
+                Button("Revoke", role: .destructive) {
+                    AgentConnectionStore.shared.revoke(id: connection.id)
+                    reload()
+                }
+            }
+        }
+        #endif
     }
 
     private func reload() {
@@ -195,7 +214,7 @@ public struct AgentSettingsView: View {
     }
 
     private func copyToPasteboard(_ text: String) {
-        #if os(iOS)
+        #if canImport(UIKit)
         UIPasteboard.general.string = text
         #elseif os(macOS)
         NSPasteboard.general.clearContents()

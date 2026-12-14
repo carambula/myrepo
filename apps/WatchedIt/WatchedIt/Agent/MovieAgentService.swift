@@ -98,20 +98,24 @@ final class MovieAgentService: AgentLibraryExporting {
     }
 
     func exportLibraryJSON() throws -> Data {
-        let payload: [String: Any] = [
-            "movies": LocalDatabaseManager.shared.movies.map { movie in
-                [
-                    "id": movie.id,
-                    "title": movie.title,
-                    "year": movie.year as Any,
-                    "tmdbId": movie.tmdbId as Any,
-                    "isSaved": movie.isSaved,
-                    "isOwnedDisc": movie.isOwnedDisc,
-                    "isRewatched": movie.isRewatched,
-                    "isListened": movie.isListened
-                ]
+        let movies: [[String: Any]] = LocalDatabaseManager.shared.movies.map { movie in
+            var row: [String: Any] = [
+                "id": movie.id,
+                "title": movie.title,
+                "isSaved": movie.isSaved,
+                "isOwnedDisc": movie.isOwnedDisc,
+                "isRewatched": movie.isRewatched,
+                "isListened": movie.isListened
+            ]
+            if let year = movie.year {
+                row["year"] = year
             }
-        ]
+            if let tmdbId = movie.tmdbId {
+                row["tmdbId"] = tmdbId
+            }
+            return row
+        }
+        let payload: [String: Any] = ["movies": movies]
         return try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
     }
 

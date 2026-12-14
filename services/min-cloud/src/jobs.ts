@@ -18,6 +18,8 @@ import { resolveNowPlaying } from "./lib/theater-stays.js";
 import { ingestPodcastEpisode, purgePodcastNoiseMovies } from "./lib/podcast-ingest.js";
 import { attachClosetPicksYouTubeToCatalog, rematchClosetPicks } from "./lib/closet-picks-rematch.js";
 import { refreshDeltaInFlightCatalog } from "./lib/delta-in-flight-refresh.js";
+import { partnerConfig } from "./lib/letterboxd.js";
+import { refreshDue } from "./lib/letterboxd-account.js";
 
 type JobStats = Record<string, number | string | boolean | undefined>;
 type JobReport = (stats: JobStats) => Promise<void>;
@@ -667,6 +669,8 @@ export const runNamedJob = async (name: string) => {
       return attachClosetPicksYouTubeCatalog();
     case "mov.delta.refresh":
       return refreshDeltaInFlight();
+    case "mov.letterboxd.refresh":
+      return recordJob(name, () => refreshDue());
     case "all":
       return {
         streaming: await refreshStreamingCatalog(),
@@ -686,6 +690,11 @@ export const startJobScheduler = () => {
     return;
   }
   const hour = 60 * 60 * 1000;
+  if (partnerConfig()?.grants.includes("refresh")) {
+    setInterval(() => {
+      void runNamedJob("mov.letterboxd.refresh").catch(() => console.error("Letterboxd refresh unavailable"));
+    }, 60_000);
+  }
   setTimeout(() => {
     void runNamedJob("pod.feeds.refresh");
   }, 15_000);

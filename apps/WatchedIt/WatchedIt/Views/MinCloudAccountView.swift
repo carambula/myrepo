@@ -11,6 +11,11 @@ struct MinCloudAccountView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink("Letterboxd") { LetterboxdSettingsView() }
+            }
+            .designSystemGroupedListRow()
+
+            Section {
                 if MinCloudSettings.isSignedIn {
                     LabeledContent("Signed in as", value: MinCloudSettings.handle.map { "@\($0)" } ?? MinCloudSettings.email ?? "account")
                     Button(role: .destructive) {

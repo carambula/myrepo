@@ -80,7 +80,8 @@ struct LetterboxdHistoryView: View {
     var body: some View {
         let records = library.entries.filter { $0.movieID == movie.id }.sorted { $0.date > $1.date }
         let watched = records.contains { ["watched", "diary"].contains($0.kind) }
-        let rating = records.first { $0.kind == "ratings" }?.rating ?? records.first { $0.rating != nil }?.rating
+        let history = library.history(for: movie.id)
+        let rating = history.rating ?? records.first { $0.rating != nil }?.rating
         if !records.isEmpty {
             DisclosureGroup {
                 ForEach(records) { row in
@@ -113,7 +114,7 @@ struct LetterboxdHistoryView: View {
                     }
                 }
             } label: {
-                Text(verbatim: ["My Letterboxd", records.first { $0.kind == "diary" }?.date,
+                Text(verbatim: ["My Letterboxd", history.dates.first,
                                 rating.map { "\(Double($0) / 2) ★" }].compactMap { $0 }.joined(separator: "   "))
             }
             .font(.subheadline)

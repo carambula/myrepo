@@ -9,7 +9,7 @@ public final class LetterboxdLibrary: ObservableObject {
     public static let shared = LetterboxdLibrary()
     @Published private var snapshot = LetterboxdSnapshot()
     @Published public private(set) var loadError: String?
-    public var entries: [LetterboxdEntry] { snapshot.entries }
+    var entries: [LetterboxdEntry] { snapshot.entries }
     public var canUndo: Bool { snapshot.canUndo }
     private let file: URL
     private let recordID = CKRecord.ID(recordName: "mov-letterboxd-library-v1")
@@ -57,6 +57,13 @@ public final class LetterboxdLibrary: ObservableObject {
             guard let source = letterboxdURL(entry.uri) else { return false }
             return source.host == url.host && source.path.split(separator: "/") == url.path.split(separator: "/")
         }?.movieID
+    }
+
+    public func history(for movieID: String) -> (rating: Int?, dates: [String]) {
+        let rows = entries.filter { $0.movieID == movieID }
+        let diary = rows.filter { $0.kind == "diary" && !$0.date.isEmpty }.sorted { $0.date > $1.date }
+        let rating = rows.first { $0.kind == "ratings" }?.rating ?? diary.first?.rating
+        return (rating, diary.map(\.date))
     }
 
     func preview(_ input: LetterboxdPreview) -> LetterboxdPreview {

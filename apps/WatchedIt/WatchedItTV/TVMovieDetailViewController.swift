@@ -146,16 +146,15 @@ final class TVMovieDetailViewController: UIViewController {
         qr.layer.magnificationFilter = .nearest
         qr.widthAnchor.constraint(equalToConstant: 320).isActive = true
         qr.heightAnchor.constraint(equalTo: qr.widthAnchor).isActive = true
-        let entries = LetterboxdLibrary.shared.entries.filter { $0.movieID == movie.id }
-        let diary = entries.filter { $0.kind == "diary" && !$0.date.isEmpty }.sorted { $0.date > $1.date }
+        let history = LetterboxdLibrary.shared.history(for: movie.id)
         var metadata: [String] = []
-        if let rating = entries.first(where: { $0.kind == "ratings" })?.rating ?? diary.first?.rating {
+        if let rating = history.rating {
             metadata.append("Your rating: \((Double(rating) / 2).formatted()) ★")
         }
-        if let last = diary.first {
-            metadata.append("Last watched: \(last.date)")
-            if diary.count > 1 {
-                metadata.append("Earlier: " + diary.dropFirst().prefix(3).map(\.date).joined(separator: "   "))
+        if let last = history.dates.first {
+            metadata.append("Last watched: \(last)")
+            if history.dates.count > 1 {
+                metadata.append("Earlier: " + history.dates.dropFirst().prefix(3).joined(separator: "   "))
             }
         }
         var text = "Scan with your phone to open \(movie.title) on Letterboxd."

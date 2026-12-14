@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C1D2A331AAA024A98EBED001 /* LetterboxdKit in Frameworks */ = {isa = PBXBuildFile; productRef = C1D2A331AAA024A98EBED002 /* LetterboxdKit */; };
 		A1B2C3D4E5F60718293A4B11 /* WatchedIt/theme_presets.json in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B10 /* WatchedIt/theme_presets.json */; };
 		A1B2C3D4E5F60718293A4B12 /* WatchedIt/theme_presets.json in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B10 /* WatchedIt/theme_presets.json */; };
 		D93087FB2F83D7AE00F7A445 /* MinAppKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F60718293B20A1 /* MinAppKit */; };
@@ -84,6 +85,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D93087FB2F83D7AE00F7A445 /* MinAppKit in Frameworks */,
+				C1D2A331AAA024A98EBED001 /* LetterboxdKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -167,6 +169,7 @@
 			name = WatchedIt;
 			packageProductDependencies = (
 				A1B2C3D4E5F60718293B20A1 /* MinAppKit */,
+				C1D2A331AAA024A98EBED002 /* LetterboxdKit */,
 			);
 			productName = WatchedIt;
 			productReference = D9A07D432ECA9C59006BA6E9 /* WatchedIt.app */;
@@ -278,6 +281,7 @@
 			mainGroup = D9A07D3A2ECA9C59006BA6E9;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				C1D2A331AAA024A98EBED003 /* XCLocalSwiftPackageReference "LetterboxdKit" */,
 				F0A1B2C3D4E5F60718293B10 /* XCLocalSwiftPackageReference "." */,
 				A1B2C3D4E5F60718293B20A0 /* XCLocalSwiftPackageReference "../../packages/design-system/swift" */,
 			);
@@ -801,6 +805,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		C1D2A331AAA024A98EBED003 /* XCLocalSwiftPackageReference "LetterboxdKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = LetterboxdKit;
+		};
 		A1B2C3D4E5F60718293B20A0 /* XCLocalSwiftPackageReference "../../packages/design-system/swift" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "../../packages/design-system/swift";
@@ -812,6 +820,11 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		C1D2A331AAA024A98EBED002 /* LetterboxdKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C1D2A331AAA024A98EBED003 /* XCLocalSwiftPackageReference "LetterboxdKit" */;
+			productName = LetterboxdKit;
+		};
 		A1B2C3D4E5F60718293B20A1 /* MinAppKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A1B2C3D4E5F60718293B20A0 /* XCLocalSwiftPackageReference "../../packages/design-system/swift" */;

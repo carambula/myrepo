@@ -71,8 +71,11 @@ struct WatchedItApp: App {
         NewUserExperienceOverlayContainer {
             CollectionsHomeView(deepLinkURL: $deepLinkURL)
         }
+        .modifier(LetterboxdAppHandler())
         .onOpenURL { url in
-            deepLinkURL = url
+            if !LetterboxdHandoff.shared.receive(url) {
+                deepLinkURL = url
+            }
         }
         .ideasRageShake(app: .mov)
         #else

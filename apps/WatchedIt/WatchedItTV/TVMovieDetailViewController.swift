@@ -7,6 +7,8 @@
 
 import UIKit
 import TVUIKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import WatchedItCore
 
 final class TVMovieDetailViewController: UIViewController {
@@ -115,6 +117,10 @@ final class TVMovieDetailViewController: UIViewController {
             contentStack.addArrangedSubview(streamingSection)
         }
 
+        if let letterboxdSection = makeLetterboxdSection() {
+            contentStack.addArrangedSubview(letterboxdSection)
+        }
+
         if let podcastSection = makePodcastSection() {
             contentStack.addArrangedSubview(podcastSection)
         }
@@ -126,6 +132,25 @@ final class TVMovieDetailViewController: UIViewController {
         if let rewatchablesSection = makeRewatchablesSection() {
             contentStack.addArrangedSubview(rewatchablesSection)
         }
+    }
+
+    private func makeLetterboxdSection() -> UIStackView? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(LetterboxdLinks.filmURL(for: movie).absoluteString.utf8)
+        guard let code = filter.outputImage else { return nil }
+        // Four white modules around the symbol keep it scannable on a dark TV.
+        let bounds = code.extent.insetBy(dx: -4, dy: -4)
+        let image = code.composited(over: CIImage(color: .white).cropped(to: bounds))
+        guard let bitmap = CIContext().createCGImage(image, from: bounds) else { return nil }
+        let qr = UIImageView(image: UIImage(cgImage: bitmap))
+        qr.layer.magnificationFilter = .nearest
+        qr.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        qr.heightAnchor.constraint(equalTo: qr.widthAnchor).isActive = true
+        let prompt = makeFocusableBodyLabel("Scan with your phone to open \(movie.title) on Letterboxd.")
+        let row = UIStackView(arrangedSubviews: [qr, prompt])
+        row.alignment = .center
+        row.spacing = 24
+        return makeSection(title: "Letterboxd", rows: [row])
     }
 
     private func makeHeroHeaderView() -> UIView {

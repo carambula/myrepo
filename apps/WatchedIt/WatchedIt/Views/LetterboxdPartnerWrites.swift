@@ -151,7 +151,7 @@ struct PartnerPendingSection: View {
     @ObservedObject var model: LetterboxdPartnerModel
     let status: LetterboxdPartnerStatus
     @State private var replay: PartnerChange?
-    @State private var discard: PartnerChange?
+    @State private var resolve: PartnerChange?
 
     var body: some View {
         Section("Pending changes") {
@@ -161,7 +161,7 @@ struct PartnerPendingSection: View {
                     Text(verbatim: change.summary)
                     if let conflict = change.conflict {
                         Text(conflict == "uncertain" ?
-                             "Delivery uncertain. Check Letterboxd before discarding. Don’t post again." :
+                             "Delivery uncertain. Check Letterboxd before marking this reviewed. Don’t post again." :
                              "Change blocked. Compare with Letterboxd and discard before editing the latest version.")
                     } else if change.allowed(by: status) {
                         Button("Review and send") { replay = change }
@@ -170,21 +170,32 @@ struct PartnerPendingSection: View {
                         NavigationLink("Compare with current film") {
                             PartnerFilmView(model: model, film: PartnerFilm(id: id, name: "", releaseYear: nil))
                         }
-                    } else if let username = status.username {
+                    }
+                    if let username = status.username {
                         Link("Inspect on Letterboxd", destination: URL(string: "https://letterboxd.com")!.appending(path: username))
                     }
-                    Button("Discard", role: .destructive) { discard = change }
+                    if change.conflict == "uncertain" {
+                        Button("Mark as reviewed") { resolve = change }
+                    } else {
+                        Button("Discard", role: .destructive) { resolve = change }
+                    }
                 }
                 .buttonStyle(.borderless)
             }
         }
         .designSystemGroupedListRow()
         .sheet(item: $replay) { PartnerConfirmation(model: model, change: $0, replay: true) }
-        .alert(item: $discard) { item in
-            Alert(title: Text("Discard this pending change?"),
-                  message: Text("This won’t undo anything already sent to Letterboxd."),
-                  primaryButton: .destructive(Text("Discard")) { model.perform { try model.discard(item) } },
-                  secondaryButton: .cancel())
+        .alert(item: $resolve) { item in
+            if item.conflict == "uncertain" {
+                return Alert(title: Text("Checked this change on Letterboxd?"),
+                             message: Text("This clears the pending notice without sending again or assuming success."),
+                             primaryButton: .default(Text("I checked")) { model.perform { try await model.acknowledge(item) } },
+                             secondaryButton: .cancel())
+            }
+            return Alert(title: Text("Discard this pending change?"),
+                         message: Text("This won’t undo anything already sent to Letterboxd."),
+                         primaryButton: .destructive(Text("Discard")) { model.perform { try model.discard(item) } },
+                         secondaryButton: .cancel())
         }
     }
 }

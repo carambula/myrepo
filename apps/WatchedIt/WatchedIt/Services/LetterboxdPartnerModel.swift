@@ -91,6 +91,20 @@ final class LetterboxdPartnerModel: ObservableObject {
         try store(pending.filter { $0.id != change.id })
     }
 
+    func acknowledge(_ change: PartnerChange) async throws {
+        struct Review: Encodable {
+            let operationId: UUID
+            let confirmed = true
+        }
+        guard let status, status.memberId == change.memberID,
+              pending.contains(where: { $0.id == change.id && $0.conflict == "uncertain" })
+        else { throw PartnerError.inactive }
+        let updated: LetterboxdPartnerStatus = try await client.post("acknowledge", Review(operationId: change.id))
+        try discard(change)
+        try accept(updated)
+        notice = "Marked as reviewed. Nothing was sent again."
+    }
+
     func confirm(_ change: PartnerChange) async throws {
         guard let status, change.allowed(by: status),
               !pending.contains(where: { $0.action == change.action && $0.filmID == change.filmID })

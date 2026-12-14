@@ -107,6 +107,8 @@ struct LetterboxdPartnerClient {
         }
         url.path = "/v1/mov/letterboxd/" + path
         url.queryItems = query.isEmpty ? nil : query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // Express interprets an unescaped plus as a space. Cursors are opaque.
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let endpoint = url.url else { throw PartnerError.invalidResponse }
         var request = URLRequest(url: endpoint)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

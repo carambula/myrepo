@@ -117,12 +117,9 @@ struct LetterboxdPartnerView: View {
             }
             .designSystemGroupedListRow()
         }
-        Section("Community on Letterboxd") {
-            Link("Friends’ activity", destination: URL(string: "https://letterboxd.com/activity/")!)
-            Link("Explore lists", destination: URL(string: "https://letterboxd.com/lists/")!)
-            Link("Journal", destination: URL(string: "https://letterboxd.com/journal/")!)
+        if status.allows("friends") || status.allows("editorial") {
+            NavigationLink("Discover on Letterboxd") { LetterboxdDiscoveryView() }
         }
-        .designSystemGroupedListRow()
     }
 
     private func sync(_ status: LetterboxdPartnerStatus) -> some View {

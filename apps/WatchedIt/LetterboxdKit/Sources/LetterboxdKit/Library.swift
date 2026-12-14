@@ -146,6 +146,16 @@ public struct LetterboxdSnapshot: Codable, Sendable {
         }
     }
 
+    /// One confirmed relationship change, never an inference from an incomplete page.
+    /// Preserve the undo journal for other movies and protect the edited field from undo.
+    public mutating func setRelationship(_ row: LetterboxdEntry, present: Bool) {
+        guard let id = row.movieID, ["watchlist", "likes", "ratings", "watched"].contains(row.kind) else { return }
+        func matches(_ entry: LetterboxdEntry) -> Bool { entry.movieID == id && entry.kind == row.kind }
+        changes.removeAll { matches($0.imported) }
+        entries.removeAll(where: matches)
+        if present { entries.append(row) }
+    }
+
     public mutating func undo() {
         let batch = Dictionary(uniqueKeysWithValues: changes.map { ($0.imported.id, $0) })
         entries = entries.compactMap { entry in

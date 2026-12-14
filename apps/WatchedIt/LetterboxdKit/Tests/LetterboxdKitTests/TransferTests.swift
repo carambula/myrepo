@@ -70,6 +70,25 @@ final class TransferTests: XCTestCase {
         XCTAssertEqual(snapshot.entries.first?.movieID, films[1].id)
     }
 
+    func testRelationshipReconciliationDoesNotTouchOtherTypesOrUndoLaterEdits() {
+        var view = LetterboxdEntry(kind: "diary", title: "Film")
+        view.movieID = "tmdb-1"
+        view.date = "2000-02-29"
+        var rating = LetterboxdEntry(kind: "ratings", title: "Film")
+        rating.movieID = view.movieID
+        rating.rating = 3
+        var snapshot = LetterboxdSnapshot()
+        snapshot.apply([view, rating])
+        rating.rating = 9
+        snapshot.setRelationship(rating, present: true)
+        snapshot.setRelationship(view, present: false)
+        XCTAssertEqual(snapshot.entries, [view, rating])
+        snapshot.undo()
+        XCTAssertEqual(snapshot.entries, [rating])
+        snapshot.setRelationship(rating, present: false)
+        XCTAssertTrue(snapshot.entries.isEmpty)
+    }
+
     func testExportBoundaries() throws {
         var row = LetterboxdEntry(kind: "reviews", title: "Paris, Texas", year: 1984)
         row.text = "A \"review\"\n東京"

@@ -2,7 +2,7 @@
 import SwiftUI
 
 private enum LetterboxdSheet: String, Identifiable {
-    case log, search, bookmarks
+    case log, search, bookmarks, compare
     var id: String { rawValue }
 
     @ViewBuilder
@@ -11,6 +11,7 @@ private enum LetterboxdSheet: String, Identifiable {
         case .log: LetterboxdLogView(movie: movie)
         case .search: LetterboxdSearchView(movie: movie)
         case .bookmarks: NavigationStack { LetterboxdBookmarksView() }
+        case .compare: NavigationStack { LetterboxdCompareView(movie: movie) }
         }
     }
 }
@@ -58,6 +59,9 @@ private struct LetterboxdButtons: View {
             LetterboxdHandoff.shared.send(.watchlist, for: movie)
         }
         Button("Log in Letterboxd…", systemImage: "calendar.badge.plus") { sheet = .log }
+        if MinCloudSettings.isSignedIn, movie.tmdbId != nil {
+            Button("Compare with connected account", systemImage: "arrow.triangle.2.circlepath") { sheet = .compare }
+        }
         ShareLink(item: url) { Label("Share Letterboxd link", systemImage: "square.and.arrow.up") }
         Button("Search Letterboxd…", systemImage: "magnifyingglass") { sheet = .search }
     }
@@ -99,6 +103,13 @@ struct LetterboxdLogView: View {
                     }
                     Toggle("Like", isOn: $log.like)
                     TextField("Tags, separated by commas", text: $log.tags)
+                    if movie.podcastEpisode != nil {
+                        Button("Tag as a podcast rewatch") {
+                            log.rewatch = true
+                            let tags = log.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                            if !tags.contains("podcast") { log.tags = (tags + ["podcast"]).joined(separator: ", ") }
+                        }
+                    }
                 }
                 Section("Review") {
                     TextField("Optional review", text: $log.review, axis: .vertical)

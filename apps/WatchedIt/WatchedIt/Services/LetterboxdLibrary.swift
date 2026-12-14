@@ -81,6 +81,13 @@ public final class LetterboxdLibrary: ObservableObject {
         try save(copy)
     }
 
+    func setRelationship(_ row: LetterboxdEntry, present: Bool) throws {
+        guard loadError == nil else { throw CocoaError(.fileReadCorruptFile) }
+        var copy = snapshot
+        copy.setRelationship(row, present: present)
+        try save(copy)
+    }
+
     func undo() throws {
         var copy = snapshot
         copy.undo()

@@ -144,6 +144,7 @@ final class VideoAgentService: AgentLibraryExporting {
     func exportLibraryJSON(context: ModelContext) throws -> Data {
         let channels = try subscriptions(context: context)
         let watches = try context.fetch(FetchDescriptor<WatchState>())
+        let formatter = ISO8601DateFormatter()
         let payload: [String: Any] = [
             "channels": channels.map {
                 ["channelID": $0.channelID, "title": $0.title, "isUserSubscribed": true]
@@ -151,6 +152,7 @@ final class VideoAgentService: AgentLibraryExporting {
             "watchState": watches.map {
                 [
                     "videoID": $0.videoID,
+                    "lastWatchedAt": formatter.string(from: $0.lastWatchedAt),
                     "progressSeconds": $0.progressSeconds,
                     "isCompleted": $0.isCompleted
                 ]

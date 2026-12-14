@@ -54,14 +54,17 @@ public struct AgentSettingsView: View {
             // Use Section(header:footer:) { } — never Section("Title") { } footer:.
             // The titled + footer overload is missing on some MinAppKit platforms
             // (watchOS / older macOS SDKs) and the string is parsed as `content:`.
-            Section {
-                Text("Connect Cursor, Claude, or another agent with a scoped token. Write actions stay undoable for 7 days.")
+            Section(header: Text("CLI access")) {
+                Link("Manage agents in Min Cloud", destination: URL(string: "https://min-cloud-production.up.railway.app/#account")!)
+                Text(app == .mov || app == .pod
+                     ? "Create a Min Cloud token for your agent to use the CLI with your cloud library."
+                     : "Copy your library JSON below and import it in Min Cloud for CLI access. Changes to that snapshot do not sync back to this device.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
             Section(
-                header: Text("New connection"),
+                header: Text("New on-device connection"),
                 footer: Text(allowWrite
                      ? "Read and write. Every write creates an undo record."
                      : "Read only. The agent can look up your library but cannot change it.")
@@ -81,8 +84,9 @@ public struct AgentSettingsView: View {
                     Text(issuedToken)
                         .font(.footnote.monospaced())
                         .textSelection(.enabled)
-                    Button(copied ? "Copied" : "Copy token and MCP config") {
-                        copyIssued(issuedToken)
+                    Button(copied ? "Copied" : "Copy on-device token") {
+                        copyToPasteboard(issuedToken)
+                        copied = true
                     }
                 }
             }
@@ -162,11 +166,6 @@ public struct AgentSettingsView: View {
         reload()
     }
 
-    private func copyIssued(_ token: String) {
-        copyToPasteboard(AgentConnectionStore.shared.mcpConfig(token: token).prepending("Token:\n\(token)\n\nMCP config:\n"))
-        copied = true
-    }
-
     private func copyLibrary() {
         guard let exporter else { return }
         do {
@@ -202,11 +201,5 @@ public struct AgentSettingsView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         #endif
-    }
-}
-
-private extension String {
-    func prepending(_ prefix: String) -> String {
-        prefix + self
     }
 }

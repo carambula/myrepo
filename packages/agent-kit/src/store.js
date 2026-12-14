@@ -1,23 +1,12 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { emptyLibrary, importSnapshot } from './tools.js';
+import { APP_FIELDS } from './protocol.js';
 
 const STORE_VERSION = 1;
 
-export function emptyLibrary() {
-  return {
-    movies: [],
-    podcasts: [],
-    listeningHistory: [],
-    channels: [],
-    watchState: [],
-    races: [],
-    bikes: [],
-    rides: [],
-    timers: [],
-    activeTimerId: null,
-  };
-}
+export { emptyLibrary };
 
 export function emptyState() {
   return {
@@ -55,19 +44,16 @@ export class FileStore {
 
   #load() {
     if (!existsSync(this.filePath)) return emptyState();
-    try {
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf8'));
-      return {
-        ...emptyState(),
-        ...parsed,
-        connections: parsed.connections ?? [],
-        undo: parsed.undo ?? [],
-        audit: parsed.audit ?? [],
-        library: { ...emptyLibrary(), ...(parsed.library ?? {}) },
-      };
-    } catch {
-      return emptyState();
-    }
+    const parsed = JSON.parse(readFileSync(this.filePath, 'utf8'));
+    return {
+      ...emptyState(),
+      ...parsed,
+      library: { ...emptyLibrary(), ...(parsed.library ?? {}) },
+    };
+  }
+
+  refresh() {
+    this.state = this.#load();
   }
 
   persist() {
@@ -79,7 +65,13 @@ export class FileStore {
   }
 
   replaceLibrary(library) {
-    this.state.library = { ...emptyLibrary(), ...library };
+    this.state.library = importSnapshot(this.state.library, library);
+    const now = new Date().toISOString();
+    for (const record of this.state.undo) {
+      if (record.expiresAt > now && APP_FIELDS[record.app]?.some(key => Object.hasOwn(library, key))) {
+        record.expiresAt = now;
+      }
+    }
     this.persist();
   }
 

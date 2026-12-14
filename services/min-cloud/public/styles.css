@@ -216,6 +216,28 @@ label {
 
 .stack { display: grid; gap: var(--space-md); }
 
+#agentTitle, #agentTitle ~ p, #agentForm p { margin: 0; }
+.agent-apps {
+  display: flex;
+  gap: var(--space-sm) var(--space-lg);
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.agent-apps legend { padding: 0; font-size: 13px; color: var(--muted); }
+.agent-apps label {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap);
+  gap: var(--space-sm);
+  font-size: 16px;
+  color: var(--text);
+}
+.agent-apps input { width: auto; min-height: auto; padding: 0; margin: 0; accent-color: var(--accent); }
+#agentList .row { overflow-wrap: anywhere; }
+#snapshotForm { margin-top: var(--space-md); }
+
 .feed {
   margin-top: var(--space-xl);
 }

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +10,8 @@ import { createConnection, findConnectionByToken, hashToken } from '../src/auth.
 import { AgentGateway } from '../src/gateway.js';
 import { createAgentHttpServer } from '../src/http.js';
 import { createMcpServer } from '../src/mcp.js';
-import { AgentError, allScopes, toolsForScopes } from '../src/protocol.js';
+import { AgentError, APP_IDS, TOOLS, allScopes, toolsForScopes } from '../src/protocol.js';
+import { toolHandlers } from '../src/tools.js';
 import { FileStore, emptyLibrary } from '../src/store.js';
 
 function tempStore(library = emptyLibrary()) {
@@ -279,4 +282,83 @@ test('library import persists across store reload', () => {
   first.replaceLibrary(JSON.parse(readFileSync(path, 'utf8')));
   const second = new FileStore(dir);
   assert.equal(second.state.library.movies[0].title, 'Heat');
+});
+
+test('each app has a scoped read, write, complete export and handler for every action', () => {
+  const names = TOOLS.filter(tool => tool.app).map(tool => tool.name);
+  assert.deepEqual(names.sort(), Object.keys(toolHandlers).sort());
+  for (const app of APP_IDS) {
+    const readOnly = toolsForScopes([`${app}.read`, 'undo']);
+    assert.ok(readOnly.every(tool => tool.kind === 'read' && (!tool.app || tool.app === app)));
+    assert.ok(readOnly.some(tool => tool.name === `export_${app}_library`));
+    assert.ok(toolsForScopes([`${app}.write`]).some(tool => tool.kind === 'write' && tool.app === app));
+  }
+});
+
+test('CLI runs typed, scoped actions, stdin JSON, disambiguation and undo across processes', () => {
+  const { dir, token } = tempStore();
+  const cli = (args, status = 0, input) => {
+    const child = spawnSync(process.execPath, [fileURLToPath(new URL('../src/cli.js', import.meta.url)), ...args], {
+      env: { MIN_AGENT_HOME: dir, MIN_AGENT_TOKEN: token }, encoding: 'utf8', input,
+    });
+    assert.equal(child.status, status, child.stderr);
+    assert.equal(status ? child.stdout : child.stderr, '');
+    return JSON.parse(status ? child.stderr : child.stdout);
+  };
+  assert.equal(cli(['catalog', 'fit']).tools.every(tool => tool.app === 'fit'), true);
+  assert.equal(cli(['describe', 'set-movie-saved']).tool.inputSchema.properties.saved.type, 'boolean');
+  assert.equal(cli(['read', 'create_timer'], 1).error, 'invalid_input');
+  assert.equal(cli(['mov', 'create_timer'], 1).error, 'invalid_input');
+  assert.equal(cli(['fit', 'create-timer', '--reps', '0'], 1).error, 'invalid_input');
+  assert.equal(cli(['call', 'create_timer', '--json', '[]'], 1).error, 'invalid_input');
+  assert.equal(cli(['init', '--apps', 'mov'], 1).error, 'forbidden');
+  assert.equal(cli(['export-library'], 1).error, 'forbidden');
+  const first = cli(['fit', 'create-timer', '--title', 'Intervals', '--work-seconds', '30']);
+  assert.equal(first.timer.workSeconds, 30);
+  const second = cli(['write', 'create_timer', '--json', '-'], 0, '{"title":"Intervals"}');
+  assert.notEqual(first.timer.id, second.timer.id);
+  assert.equal(cli(['fit', 'delete-timer', '--title', 'Intervals', '--confirm', 'true'], 1).error, 'ambiguous');
+  cli(['undo', '--undo-id', second.undoId]);
+  assert.equal(cli(['fit', 'list-timers']).timers[0].id, first.timer.id);
+  assert.equal(cli(['vid', 'set-video-watch-state', '--video-id', '001', '--is-completed', 'false']).watchState.isCompleted, false);
+  assert.equal(cli(['vid', 'list-video-watch-state']).watchState[0].videoID, '001');
+  assert.equal(cli(['call', 'set_video_watch_state', '--json', '{"videoID":"001","isCompleted":"false"}'], 1).error, 'invalid_input');
+});
+
+test('snapshot imports preserve siblings; lists page and writes are reversible', async () => {
+  const { store, gateway, token } = tempStore();
+  const call = (name, input) => gateway.call(token, name, input);
+  store.replaceLibrary({ timers: [{ title: 'Intervals' }] });
+  store.replaceLibrary({ races: ['a', 'b'].map(raceId => ({ raceId, name: raceId, isSaved: true })) });
+  const first = await call('list_races', { limit: 1 });
+  assert.equal((await call('list_races', { offset: first.nextOffset })).races[0].raceId, 'b');
+  const timer = (await call('list_timers')).timers[0];
+  assert.ok(timer.id);
+  await call('update_timer', { id: timer.id, reps: 8 });
+  await call('start_timer', { id: timer.id });
+  await call('stop_timer');
+  await call('undo');
+  assert.equal((await call('export_fit_library')).library.activeTimerId, timer.id);
+  const { bike } = await call('create_bike', { name: 'All Road', tireWidthMM: 34, bikeType: 'gravel' });
+  const { ride } = await call('log_ride', { distanceKm: 42.1, bikeId: bike.id });
+  await assert.rejects(call('delete_bike', { id: bike.id, confirm: true }), { code: 'conflict' });
+  await assert.rejects(call('update_ride', { id: ride.id }), { code: 'invalid_input' });
+  await call('update_ride', { id: ride.id, notes: 'Rain' });
+  await call('delete_ride', { id: ride.id, confirm: true });
+  await call('undo');
+  assert.equal((await call('list_rides')).rides[0].notes, 'Rain');
+});
+
+test('long-running gateways respect imports and revocations from owner CLI processes', async () => {
+  const { dir, gateway, token } = tempStore();
+  assert.throws(() => allScopes({ apps: ['unknown'] }), { code: 'unknown_app' });
+  const write = await gateway.call(token, 'create_timer', { title: 'Old' });
+  const owner = new FileStore(dir);
+  owner.replaceLibrary({ timers: [{ title: 'Replacement' }] });
+  await assert.rejects(gateway.call(token, 'undo', { undoId: write.undoId }), { code: 'undo_expired' });
+  assert.equal((await gateway.call(token, 'list_timers')).timers[0].title, 'Replacement');
+  owner.refresh();
+  owner.state.connections[0].revokedAt = new Date().toISOString();
+  owner.persist();
+  await assert.rejects(gateway.call(token, 'list_timers'), { code: 'revoked' });
 });

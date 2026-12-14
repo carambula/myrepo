@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f6f4f0" />
     <title>Min Cloud</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c45c26'/%3E%3Ctext x='5' y='23' fill='white' font-family='sans-serif' font-size='24'%3Em%3C/text%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -66,6 +67,54 @@
         </div>
         <div id="signedIn" class="hidden stack">
           <div id="accountSummary" class="panel"></div>
+          <section class="panel stack" aria-labelledby="agentTitle">
+            <h2 id="agentTitle">Agent access</h2>
+            <p class="lede">Choose what your agent can use. Give it a separate token for each connection. You can revoke access here.</p>
+            <form id="agentForm" class="stack">
+              <label>Agent name<input name="name" required maxlength="80" placeholder="My assistant" /></label>
+              <fieldset class="agent-apps">
+                <legend>Synced libraries</legend>
+                <label><input type="checkbox" name="apps" value="mov" />mov min</label>
+                <label><input type="checkbox" name="apps" value="pod" />pod min</label>
+              </fieldset>
+              <fieldset class="agent-apps">
+                <legend>Snapshots</legend>
+                <label><input type="checkbox" name="apps" value="vid" />vid min</label>
+                <label><input type="checkbox" name="apps" value="cyc" />cyc min</label>
+                <label><input type="checkbox" name="apps" value="spin" />spin min</label>
+                <label><input type="checkbox" name="apps" value="fit" />fit min</label>
+              </fieldset>
+              <p class="meta">Snapshot changes stay in Min Cloud. They don’t change the device or start a timer on your phone.</p>
+              <label>Permission
+                <select name="permission">
+                  <option value="read">Read only</option>
+                  <option value="write">Read and write</option>
+                </select>
+              </label>
+              <button type="submit">Create connection</button>
+            </form>
+            <div id="agentSecret" class="hidden stack">
+              <label>Save this token now. It won’t be shown again.<input type="password" id="agentValue" readonly autocomplete="off" /></label>
+              <div class="row actions">
+                <button type="button" id="agentCopy">Copy token</button>
+                <button type="button" class="secondary" id="agentDone">Hide token</button>
+              </div>
+            </div>
+            <p class="meta">Give your agent the <a href="/min-agent.mjs" download>Node CLI</a> and set <code>MIN_AGENT_TOKEN</code> in its secret store. Run <code>node min-agent.mjs catalog</code> to see permitted actions.</p>
+            <div id="agentList" class="stack"></div>
+            <details>
+              <summary>Import an app snapshot</summary>
+              <form id="snapshotForm" class="stack">
+                <p class="meta">In the app, open Connected agents and copy the library JSON. Import replaces the supplied collections and expires previous undo records for that app.</p>
+                <label>App<select name="app">
+                  <option value="vid">vid min</option><option value="cyc">cyc min</option>
+                  <option value="spin">spin min</option><option value="fit">fit min</option>
+                </select></label>
+                <label>Library JSON<textarea name="library" rows="4" required spellcheck="false"></textarea></label>
+                <button type="submit" class="secondary">Replace snapshot</button>
+              </form>
+            </details>
+          </section>
           <button id="logoutBtn" class="secondary">Sign out</button>
         </div>
         <p class="admin-link"><a href="/admin">Open admin</a></p>

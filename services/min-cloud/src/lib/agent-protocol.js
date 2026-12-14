@@ -1,0 +1,786 @@
+/**
+ * Shared agent protocol for the min apps suite.
+ *
+ * Apps: mov (WatchedIt), pod (PodLink), vid (YourTube),
+ *       cyc (Cyclismo), spin (SpinMin), fit (fit min timers).
+ *
+ * Scopes are granted per connection. Write always implies read
+ * for the same app. Destructive tools still require write and
+ * always emit an undo record.
+ */
+
+export const AGENT_TOKEN_PREFIX = 'minagt_';
+
+export const APPS = {
+  mov: {
+    id: 'mov',
+    name: 'mov min',
+    product: 'WatchedIt',
+    description: 'Movie tracking — watched, saved, and listened titles',
+  },
+  pod: {
+    id: 'pod',
+    name: 'pod min',
+    product: 'PodLink',
+    description: 'Podcasts — followed shows and listening history',
+  },
+  vid: {
+    id: 'vid',
+    name: 'vid min',
+    product: 'YourTube',
+    description: 'Videos — channel subscriptions and watch state',
+  },
+  cyc: {
+    id: 'cyc',
+    name: 'cyc min',
+    product: 'Cyclismo',
+    description: 'Cycling races — saved, watched, and listened',
+  },
+  spin: {
+    id: 'spin',
+    name: 'spin min',
+    product: 'SpinMin',
+    description: 'Bikes, rides, and tire-pressure calculations',
+  },
+  fit: {
+    id: 'fit',
+    name: 'fit min',
+    product: 'fit min',
+    description: 'Interval timers — list, create, and start',
+  },
+};
+
+export const APP_IDS = Object.keys(APPS);
+
+export function readScope(appId) {
+  return `${appId}.read`;
+}
+
+export function writeScope(appId) {
+  return `${appId}.write`;
+}
+
+export const META_SCOPES = {
+  undo: 'undo',
+  audit: 'audit',
+};
+
+export function allScopes({ write = true, apps = APP_IDS } = {}) {
+  if (!Array.isArray(apps) || !apps.length || typeof write !== 'boolean') {
+    throw new AgentError('invalid_input', 'Supply a nonempty apps array and a boolean write permission.');
+  }
+  const scopes = write ? [META_SCOPES.undo, META_SCOPES.audit] : [META_SCOPES.audit];
+  for (const appId of new Set(apps)) {
+    assertAppId(appId);
+    scopes.push(readScope(appId));
+    if (write) scopes.push(writeScope(appId));
+  }
+  return scopes;
+}
+
+export function expandScopes(scopes) {
+  const set = new Set(scopes);
+  for (const appId of APP_IDS) {
+    if (set.has(writeScope(appId))) set.add(readScope(appId));
+  }
+  return [...set];
+}
+
+export function isWriteTool(tool) {
+  return tool.kind === 'write';
+}
+
+export const UNDO_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const APP_FIELDS = {
+  mov: ['movies'], pod: ['podcasts', 'listeningHistory'],
+  vid: ['channels', 'watchState'], cyc: ['races'],
+  spin: ['bikes', 'rides'], fit: ['timers', 'activeTimerId'],
+};
+
+const timerFields = {
+  title: { type: 'string' },
+  reps: { type: 'integer', minimum: 1, maximum: 100 },
+  workSeconds: { type: 'integer', minimum: 1 },
+  restSeconds: { type: 'integer', minimum: 1 },
+  intervalType: { type: 'string', enum: ['fixed', 'ladder', 'pyramid', 'wave'] },
+};
+const bikeFields = {
+  name: { type: 'string' },
+  tireWidthMM: { type: 'number', exclusiveMinimum: 0 },
+  bikeType: { type: 'string', enum: ['road', 'gravel', 'mountain', 'mountainXC', 'mountainTrail', 'mountainEnduro', 'fat'] },
+  bikeWeightKg: { type: 'number', exclusiveMinimum: 0 },
+  notes: { type: 'string' },
+};
+const rideFields = {
+  distanceKm: { type: 'number', exclusiveMinimum: 0 },
+  date: { type: 'string', description: 'ISO-8601 date. Defaults to now.' },
+  bikeId: { type: ['string', 'null'] },
+  notes: { type: 'string' },
+};
+
+function action(app, kind, name, description, properties, required = []) {
+  return {
+    app, name, kind, description, scopes: [`${app}.${kind}`],
+    inputSchema: { type: 'object', properties, required, additionalProperties: false },
+  };
+}
+
+function editActions(app, entity, fields) {
+  const id = { type: 'string' };
+  return [
+    action(app, 'write', `update_${entity}`, `Edit a ${entity} by id. Supply at least one changed field.`,
+      { id, ...fields }, ['id']),
+    action(app, 'write', `delete_${entity}`, `Delete a ${entity} by id. Requires confirm=true.`,
+      { id, confirm: { type: 'boolean' } }, ['id', 'confirm']),
+  ];
+}
+
+export const TOOLS = [
+  ...APP_IDS.map(app => action(app, 'read', `export_${app}_library`,
+    `Export the complete ${APPS[app].name} library as JSON, including unselected items.`, {})),
+  {
+    name: 'whoami',
+    app: null,
+    kind: 'read',
+    scopes: [],
+    description: 'Show the connected agent identity, granted scopes, and available apps.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'list_capabilities',
+    app: null,
+    kind: 'read',
+    scopes: [],
+    description: 'List tools this connection is allowed to call, grouped by app.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'undo',
+    app: null,
+    kind: 'write',
+    scopes: [META_SCOPES.undo],
+    description:
+      'Reverse a previous write. Pass undoId, or omit it to undo the most recent unused write from this connection.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        undoId: { type: 'string', description: 'Undo record id from a previous write.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_undo_history',
+    app: null,
+    kind: 'read',
+    scopes: [META_SCOPES.undo],
+    description: 'List recent reversible writes and whether they have already been undone.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_audit_log',
+    app: null,
+    kind: 'read',
+    scopes: [META_SCOPES.audit],
+    description: 'Read the recent agent action log (tokens are never recorded).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 25 },
+        app: { type: 'string', enum: APP_IDS },
+      },
+      additionalProperties: false,
+    },
+  },
+
+  // mov min
+  {
+    name: 'list_movies',
+    app: 'mov',
+    kind: 'read',
+    scopes: [readScope('mov')],
+    description:
+      'List movies in the user library. Filter by saved, watched, rewatched, listened, owned, or want (saved and not owned). Defaults to saved + rewatched + owned.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        saved: { type: 'boolean' },
+        watched: { type: 'boolean' },
+        rewatched: { type: 'boolean' },
+        listened: { type: 'boolean' },
+        owned: { type: 'boolean' },
+        want: { type: 'boolean', description: 'Saved and not owned.' },
+        query: { type: 'string', description: 'Optional title or id search.' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'search_movies',
+    app: 'mov',
+    kind: 'read',
+    scopes: [readScope('mov')],
+    description: 'Search known movies in this library by title, year, or id.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 50, default: 10 },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_movie',
+    app: 'mov',
+    kind: 'read',
+    scopes: [readScope('mov')],
+    description: 'Get one movie by id, TMDB id, or exact title.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        year: { type: 'integer' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_movie_saved',
+    app: 'mov',
+    kind: 'write',
+    scopes: [writeScope('mov')],
+    description: 'Save or unsave a movie (watchlist bookmark). Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        year: { type: 'integer' },
+        saved: { type: 'boolean' },
+      },
+      required: ['saved'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_movie_rewatched',
+    app: 'mov',
+    kind: 'write',
+    scopes: [writeScope('mov')],
+    description: 'Mark a movie as rewatched (the watched signal in mov min). Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        year: { type: 'integer' },
+        rewatched: { type: 'boolean' },
+      },
+      required: ['rewatched'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_movie_owned',
+    app: 'mov',
+    kind: 'write',
+    scopes: [writeScope('mov')],
+    description: 'Mark a disc as owned. Want is derived as saved and not owned. Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        year: { type: 'integer' },
+        owned: { type: 'boolean' },
+      },
+      required: ['owned'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_movie_listened',
+    app: 'mov',
+    kind: 'write',
+    scopes: [writeScope('mov')],
+    description: 'Mark the associated podcast episode as listened. Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        year: { type: 'integer' },
+        listened: { type: 'boolean' },
+      },
+      required: ['listened'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'upsert_movie',
+    app: 'mov',
+    kind: 'write',
+    scopes: [writeScope('mov')],
+    description:
+      'Add or update a library movie. Supply its id and title for edits. Set rating or notes to null to clear.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        year: { type: 'integer', minimum: 1, maximum: 9999 },
+        tmdbId: { type: 'integer', minimum: 1, maximum: 2147483647 },
+        overview: { type: 'string' },
+        saved: { type: 'boolean' },
+        watched: { type: 'boolean' },
+        rating: { type: ['integer', 'null'], minimum: 1, maximum: 10 },
+        notes: { type: ['string', 'null'] },
+        rewatched: { type: 'boolean' },
+        listened: { type: 'boolean' },
+        owned: { type: 'boolean' },
+      },
+      required: ['title'],
+      additionalProperties: false,
+    },
+  },
+
+  // pod min
+  action('pod', 'write', 'update_podcast', 'Update notifications or playback for a library podcast.',
+    { id: { type: 'string' }, notificationsEnabled: { type: 'boolean' }, playback: { type: 'object' } }, ['id']),
+  {
+    name: 'list_podcasts',
+    app: 'pod',
+    kind: 'read',
+    scopes: [readScope('pod')],
+    description: 'List followed podcasts.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_listening_history',
+    app: 'pod',
+    kind: 'read',
+    scopes: [readScope('pod')],
+    description: 'List recent listening history (played and in-progress episodes).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 25 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'search_podcasts',
+    app: 'pod',
+    kind: 'read',
+    scopes: [readScope('pod')],
+    description: 'Search followed shows and any locally known catalog entries.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 25, default: 8 },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'follow_podcast',
+    app: 'pod',
+    kind: 'write',
+    scopes: [writeScope('pod')],
+    description: 'Follow a podcast by id, title, or RSS feed URL. Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        author: { type: 'string' },
+        feedURL: { type: 'string' },
+        artworkURL: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'unfollow_podcast',
+    app: 'pod',
+    kind: 'write',
+    scopes: [writeScope('pod')],
+    description: 'Unfollow a podcast. Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        feedURL: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'record_podcast_listen',
+    app: 'pod',
+    kind: 'write',
+    scopes: [writeScope('pod')],
+    description: 'Record that an episode was listened to (or update progress). Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        episodeID: { type: 'string' },
+        podcastID: { type: 'string' },
+        episodeTitle: { type: 'string' },
+        podcastTitle: { type: 'string' },
+        feedURL: { type: 'string' },
+        duration: { type: 'number', minimum: 0 },
+        playbackPosition: { type: 'number', minimum: 0 },
+        isPlayed: { type: 'boolean' },
+      },
+      required: ['episodeTitle'],
+      additionalProperties: false,
+    },
+  },
+
+  // vid min
+  action('vid', 'read', 'list_video_watch_state', 'List video progress and completion by id, channel, or title.',
+    { videoID: { type: 'string' }, channelID: { type: 'string' }, query: { type: 'string' },
+      limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 } }),
+  {
+    name: 'list_video_subscriptions',
+    app: 'vid',
+    kind: 'read',
+    scopes: [readScope('vid')],
+    description: 'List subscribed YouTube channels.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'subscribe_channel',
+    app: 'vid',
+    kind: 'write',
+    scopes: [writeScope('vid')],
+    description: 'Subscribe to a channel by id or title. Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channelID: { type: 'string' },
+        title: { type: 'string' },
+        thumbnailURL: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'unsubscribe_channel',
+    app: 'vid',
+    kind: 'write',
+    scopes: [writeScope('vid')],
+    description: 'Unsubscribe from a channel. Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channelID: { type: 'string' },
+        title: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_video_watch_state',
+    app: 'vid',
+    kind: 'write',
+    scopes: [writeScope('vid')],
+    description: 'Mark a video watched/completed or update progress. Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        videoID: { type: 'string' },
+        title: { type: 'string' },
+        channelID: { type: 'string' },
+        progressSeconds: { type: 'number', minimum: 0 },
+        isCompleted: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+
+  // cyc min
+  {
+    name: 'list_races',
+    app: 'cyc',
+    kind: 'read',
+    scopes: [readScope('cyc')],
+    description: 'List races, optionally filtered to saved / watched / listened.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        saved: { type: 'boolean' },
+        watched: { type: 'boolean' },
+        listened: { type: 'boolean' },
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_race_status',
+    app: 'cyc',
+    kind: 'write',
+    scopes: [writeScope('cyc')],
+    description: 'Set saved, watched, or listened status for a race. Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        raceId: { type: 'string' },
+        name: { type: 'string' },
+        saved: { type: 'boolean' },
+        watched: { type: 'boolean' },
+        listened: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+
+  // spin min
+  action('spin', 'write', 'create_bike', 'Create a named bike with its tire width and type.',
+    bikeFields, ['name', 'bikeType', 'tireWidthMM']),
+  ...editActions('spin', 'bike', bikeFields),
+  ...editActions('spin', 'ride', rideFields),
+  {
+    name: 'list_bikes',
+    app: 'spin',
+    kind: 'read',
+    scopes: [readScope('spin')],
+    description: 'List saved bikes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_rides',
+    app: 'spin',
+    kind: 'read',
+    scopes: [readScope('spin')],
+    description: 'List recent logged rides.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'log_ride',
+    app: 'spin',
+    kind: 'write',
+    scopes: [writeScope('spin')],
+    description: 'Log a ride (distance, date, optional bike). Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: rideFields,
+      required: ['distanceKm'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'calculate_tire_pressure',
+    app: 'spin',
+    kind: 'read',
+    scopes: [readScope('spin')],
+    description: 'Calculate recommended front/rear tire pressure without writing data.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        riderWeightKg: { type: 'number', exclusiveMinimum: 0 },
+        bikeType: { type: 'string', enum: ['road', 'gravel', 'mountain', 'fat'] },
+        tireWidthMM: { type: 'number', exclusiveMinimum: 0 },
+        terrain: { type: 'string', enum: ['smooth', 'mixed', 'rough', 'technical'] },
+      },
+      required: ['riderWeightKg', 'tireWidthMM'],
+      additionalProperties: false,
+    },
+  },
+
+  // fit min
+  action('fit', 'write', 'update_timer', 'Edit a timer by id. Supply at least one changed field.',
+    { id: { type: 'string' }, ...timerFields }, ['id']),
+  action('fit', 'write', 'stop_timer', 'Clear the active timer.', {}),
+  {
+    name: 'list_timers',
+    app: 'fit',
+    kind: 'read',
+    scopes: [readScope('fit')],
+    description: 'List saved interval timers.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_timer',
+    app: 'fit',
+    kind: 'write',
+    scopes: [writeScope('fit')],
+    description: 'Create an interval timer. Reversible via undo.',
+    inputSchema: {
+      type: 'object',
+      properties: timerFields,
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'start_timer',
+    app: 'fit',
+    kind: 'write',
+    scopes: [writeScope('fit')],
+    description: 'Mark a saved timer active by id or title. Does not start a device timer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'delete_timer',
+    app: 'fit',
+    kind: 'write',
+    scopes: [writeScope('fit')],
+    description:
+      'Delete a timer. Requires confirm=true. Reversible via undo within 7 days.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        confirm: { type: 'boolean' },
+      },
+      required: ['confirm'],
+      additionalProperties: false,
+    },
+  },
+];
+
+// Keep identifier alternatives discoverable by clients as well as validated.
+const selectors = {
+  get_movie: ['id', 'title'], set_movie_saved: ['id', 'title'], set_movie_owned: ['id', 'title'],
+  set_movie_rewatched: ['id', 'title'], set_movie_listened: ['id', 'title'],
+  follow_podcast: ['id', 'title', 'feedURL'], unfollow_podcast: ['id', 'title', 'feedURL'],
+  subscribe_channel: ['channelID', 'title'], unsubscribe_channel: ['channelID', 'title'],
+  set_video_watch_state: ['videoID', 'title'], set_race_status: ['raceId', 'name'],
+  start_timer: ['id', 'title'], delete_timer: ['id', 'title'],
+};
+for (const tool of TOOLS) {
+  const fields = tool.inputSchema.properties;
+  if (Object.hasOwn(selectors, tool.name)) {
+    tool.inputSchema.anyOf = selectors[tool.name].map(key => ({ required: [key] }));
+  }
+  if (tool.name.startsWith('update_')) tool.inputSchema.minProperties = 2;
+  if (tool.name.startsWith('delete_')) fields.confirm.const = true;
+  if (fields.limit && tool.app) fields.offset = { type: 'integer', minimum: 0, default: 0 };
+}
+
+/** Validate the flat JSON Schema vocabulary used by the action catalog. */
+export function validateInput(tool, input) {
+  const fail = message => { throw new AgentError('invalid_input', message); };
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Expected an object.');
+  const { properties, required = [] } = tool.inputSchema;
+  if (tool.inputSchema.anyOf && !selectors[tool.name].some(key => Object.hasOwn(input, key))) {
+    fail(`Provide ${selectors[tool.name].join(' or ')}.`);
+  }
+  for (const key of required) {
+    if (!Object.hasOwn(input, key)) fail(`Missing ${key}.`);
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (!Object.hasOwn(properties, key)) fail(`Unknown field: ${key}.`);
+    const field = properties[key];
+    const types = [field.type].flat();
+    if (value === null && types.includes('null')) continue;
+    const valid = types.some(type => {
+      if (type === 'integer') return Number.isSafeInteger(value);
+      if (type === 'number') return Number.isFinite(value);
+      if (type === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value);
+      return typeof value === type;
+    });
+    if (!valid || (typeof value === 'string' && key !== 'notes' && !value.trim())
+        || (field.enum && !field.enum.includes(value))
+        || (field.minimum != null && value < field.minimum)
+        || (field.maximum != null && value > field.maximum)
+        || (field.exclusiveMinimum != null && value <= field.exclusiveMinimum)) {
+      fail(`Invalid ${key}. Expected ${types.join(' or ')} within the documented limits.`);
+    }
+  }
+  if (Object.keys(input).length < tool.inputSchema.minProperties) fail('Supply a change.');
+  if (input.date && !Number.isFinite(Date.parse(input.date))) fail('Invalid date.');
+  if (tool.name.startsWith('delete_') && input.confirm !== true) {
+    throw new AgentError('confirmation_required', 'Deletion requires confirm=true.');
+  }
+}
+
+export function toolByName(name) {
+  return TOOLS.find((tool) => tool.name === name) ?? null;
+}
+
+export function toolsForScopes(scopes) {
+  const granted = new Set(expandScopes(scopes));
+  const canWrite = APP_IDS.some(app => granted.has(writeScope(app)));
+  return TOOLS.filter(tool => (tool.kind !== 'write' || canWrite)
+    && tool.scopes.every(scope => granted.has(scope)));
+}
+
+export function assertAppId(appId) {
+  if (!APP_IDS.includes(appId)) {
+    throw new AgentError('unknown_app', `Unknown app "${appId}".`);
+  }
+}
+
+export class AgentError extends Error {
+  constructor(code, message, status = 400, extras = {}) {
+    super(message);
+    this.name = 'AgentError';
+    this.code = code;
+    this.status = status;
+    this.extras = extras;
+  }
+
+  toJSON() {
+    return { error: this.code, message: this.message, ...this.extras };
+  }
+}

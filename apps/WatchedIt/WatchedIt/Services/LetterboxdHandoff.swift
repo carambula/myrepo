@@ -23,7 +23,7 @@ final class LetterboxdHandoff {
 
     var request: Request?
     var visibleMovieID: String?
-    var notice: String?
+    var notice: (movieID: String, message: String)?
     private let callback = DeepLinkHandler.LetterboxdReturn()
 
     func receive(_ url: URL) -> Bool {
@@ -73,7 +73,7 @@ struct LetterboxdAppHandler: ViewModifier {
             handoff.request = nil
             switch request.destination {
             case .incoming(let link):
-                if let movie = link.resolve() {
+                if link.kind != .other, let movie = link.resolve() {
                     showDetail(movie)
                 } else {
                     present(NavigationStack { LetterboxdBookmarksView(initialLink: link) })
@@ -94,11 +94,12 @@ struct LetterboxdAppHandler: ViewModifier {
                     showUnavailable()
                     return
                 }
-                switch result {
-                case .success: handoff.notice = "Letterboxd reported success."
-                case .cancel: handoff.notice = "Canceled in Letterboxd."
-                case .error: handoff.notice = "Letterboxd couldn’t complete this action."
+                let message = switch result {
+                case .success: "Letterboxd reported success."
+                case .cancel: "Canceled in Letterboxd."
+                case .error: "Letterboxd couldn’t complete this action."
                 }
+                handoff.notice = (id, message)
                 showDetail(movie)
             }
         }
@@ -118,7 +119,7 @@ struct LetterboxdAppHandler: ViewModifier {
             .first(where: { $0.activationState == .foregroundActive })
         guard var presenter = scene?.keyWindow?.rootViewController else { return }
         while let next = presenter.presentedViewController { presenter = next }
-        presenter.present(UIHostingController(rootView: sheet.modelContext(context)
+        presenter.present(UIHostingController(rootView: sheet.modelContainer(context.container)
             .environmentObject(ThemeManager.shared)), animated: true)
     }
 }

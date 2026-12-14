@@ -10,7 +10,7 @@ extension LetterboxdLink {
         let movies = database.movies
         switch kind {
         case .tmdb(let id):
-            if let match = movies.first(where: { $0.tmdbId == id }) { return match }
+            if let match = movies.first(where: { $0.tmdbId == id || $0.id == "tmdb-\(id)" }) { return match }
         case .imdb(let id):
             if let match = movies.first(where: { $0.id == "imdb-\(id)" }) { return match }
             if !database.catalogNeedsRestartDueToCorruption, let context = database.modelContext {
@@ -20,9 +20,11 @@ extension LetterboxdLink {
             }
         case .film, .short, .other: break
         }
-        let id = LetterboxdLinkStore().movieID(for: self)
-            ?? LetterboxdLibrary.shared.movieID(for: original)
-            ?? LetterboxdLibrary.shared.movieID(for: canonical)
+        if let id = LetterboxdLinkStore().movieID(for: self),
+           let movie = movies.first(where: { $0.id == id }) { return movie }
+        let library = LetterboxdLibrary.shared
+        guard let id = library.movieID(for: original)
+            ?? (original.host == canonical.host ? nil : library.movieID(for: canonical)) else { return nil }
         return movies.first { $0.id == id }
     }
 }
@@ -135,7 +137,7 @@ struct LetterboxdBookmarksView: View {
         text = url.absoluteString
         self.link = link
         match = link.resolve()
-        if let match { selectedMovie = match }
+        if link.kind != .other, let match { selectedMovie = match }
     }
 }
 

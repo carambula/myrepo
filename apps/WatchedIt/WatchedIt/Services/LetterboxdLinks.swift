@@ -28,8 +28,9 @@ public enum LetterboxdLinks {
     @MainActor
     public static func filmURL(for movie: Movie) -> URL {
         let id = movie.id
+        let tmdbID = movie.tmdbId ?? (id.hasPrefix("tmdb-") ? Int(id.dropFirst(5)) : nil)
         var imdbID: String?
-        if (movie.tmdbId ?? 0) <= 0 {
+        if (tmdbID ?? 0) <= 0 {
             if id.hasPrefix("imdb-") { imdbID = String(id.dropFirst(5)) }
             // MovieData holds the IMDb identifier even when the display model has an episode ID.
             if imdbID == nil, !LocalDatabaseManager.shared.catalogNeedsRestartDueToCorruption,
@@ -39,7 +40,7 @@ public enum LetterboxdLinks {
                 imdbID = try? context.fetch(descriptor).first?.imdbId
             }
         }
-        return filmURL(title: movie.title, year: movie.year, tmdbID: movie.tmdbId, imdbID: imdbID)
+        return filmURL(title: movie.title, year: movie.year, tmdbID: tmdbID, imdbID: imdbID)
     }
     #endif
 }

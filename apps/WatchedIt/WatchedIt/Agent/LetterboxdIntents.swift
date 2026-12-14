@@ -33,6 +33,24 @@ struct LetterboxdMovieIntent: AppIntent {
     }
 }
 
+struct GetLetterboxdFilmLinkIntent: AppIntent {
+    static var title: LocalizedStringResource = "Get Letterboxd Film Link"
+    static var description = IntentDescription("Pass the film URL to Share, Copy to Clipboard or another shortcut action.")
+    static var openAppWhenRun = true
+
+    @Parameter(title: "Movie") var movie: MovieLibraryEntity
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<URL> {
+        let database = LocalDatabaseManager.shared
+        await database.awaitStartupCatalogLoad()
+        guard let film = database.movies.first(where: { $0.id == movie.id }) else {
+            throw $movie.needsValueError("Choose a movie in the catalog.")
+        }
+        return .result(value: LetterboxdLinks.filmURL(for: film))
+    }
+}
+
 struct ReceiveLetterboxdLinkIntent: AppIntent {
     static var title: LocalizedStringResource = "Receive Letterboxd Link"
     static var description = IntentDescription("Pass URL input from the Share Sheet to match a film or bookmark a Letterboxd link on this device.")

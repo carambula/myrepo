@@ -37,12 +37,12 @@ struct LetterboxdMovieMenu: View {
             if handoff.visibleMovieID == movie.id { handoff.visibleMovieID = nil }
         }
         .alert("Letterboxd", isPresented: Binding(
-            get: { handoff.visibleMovieID == movie.id && handoff.notice != nil },
-            set: { if !$0 { handoff.notice = nil } }
+            get: { handoff.visibleMovieID == movie.id && handoff.notice?.movieID == movie.id },
+            set: { if !$0, handoff.notice?.movieID == movie.id { handoff.notice = nil } }
         )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(handoff.notice ?? "")
+            Text(handoff.notice?.message ?? "")
         }
     }
 }

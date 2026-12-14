@@ -42,8 +42,12 @@ struct MovLibraryJournal {
     // A different field may have been edited while this request was in flight.
     func acknowledge(_ sent: [Item]) {
         var rows = pending
+        var waiting = unmatched
         for patch in sent {
             guard var edit = rows[patch.movieId] else { continue }
+            // A title may still be absent when the server accepts its edit.
+            // Replaying the old inbox snapshot must not resurrect a removal.
+            waiting[patch.movieId]?.overlay(patch)
             if edit.isWatched == patch.isWatched { edit.isWatched = nil }
             if edit.isSaved == patch.isSaved { edit.isSaved = nil }
             if edit.isRewatched == patch.isRewatched { edit.isRewatched = nil }
@@ -53,6 +57,7 @@ struct MovLibraryJournal {
             if edit.notes == patch.notes { edit.notes = .omitted }
             rows[patch.movieId] = edit == Item(movieId: patch.movieId) ? nil : edit
         }
+        if !waiting.isEmpty { unmatched = waiting }
         pending = rows
     }
 }
@@ -63,6 +68,7 @@ final class MinCloudLibrarySync {
     private init() {}
 
     private var worker: Task<Void, Never>?
+    private var pulledScope: String?
     private var needsPull = false
     private var needsPush = false
 
@@ -117,9 +123,11 @@ final class MinCloudLibrarySync {
         guard let token = MinCloudSettings.token, !token.isEmpty else { return }
         let store = journal
         var outgoing: MovLibraryJournal.Rows = [:]
-        if pull {
+        // A sparse edit must not create a partial server row before this
+        // account's local-only records have been seeded.
+        if pull || pulledScope != store.scope {
             let remote = try await MinCloudClient.shared.fetchMovieLibrary()
-            guard MinCloudSettings.token == token else { return }
+            guard MinCloudSettings.token == token, journal.scope == store.scope else { return }
             let database = LocalDatabaseManager.shared
             outgoing = try database.applyMinCloudLibrary(remote, journal: store)
         }
@@ -132,5 +140,6 @@ final class MinCloudLibrarySync {
             try await MinCloudClient.shared.pushLibrary(items: batch, sessionToken: token)
             store.acknowledge(batch)
         }
+        pulledScope = store.scope
     }
 }

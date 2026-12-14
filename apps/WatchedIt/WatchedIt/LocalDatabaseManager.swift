@@ -1999,7 +1999,10 @@ public class LocalDatabaseManager: ObservableObject {
         guard let modelContext, rating.map({ (1...10).contains($0) }) ?? true else { return }
         let descriptor = FetchDescriptor<MovieData>(predicate: #Predicate { $0.id == movieID })
         guard let movie = try? modelContext.fetch(descriptor).first else { return }
-        guard (movie.userData?.isWatched ?? false) != watched || movie.userData?.userRating != rating else { return }
+        var edit = MinCloudMovLibraryItem(movieId: movieID)
+        if (movie.userData?.isWatched ?? false) != watched { edit.isWatched = watched }
+        if movie.userData?.userRating != rating { edit.rating = .value(rating) }
+        guard edit.isWatched != nil || edit.rating != .omitted else { return }
         let row = getOrCreateUserMovieData(for: movie, modelContext: modelContext)
         row.isWatched = watched
         row.userRating = rating
@@ -2012,7 +2015,7 @@ public class LocalDatabaseManager: ObservableObject {
         }
         updateMovieInCache(movieID)
         syncUserMovieDataToCloudKit(movieId: movieID, userData: row)
-        MinCloudLibrarySync.shared.pushMovie(.init(movieId: movieID, isWatched: watched, rating: .value(rating)))
+        MinCloudLibrarySync.shared.pushMovie(edit)
     }
 
     /// Pulls are not edits. Only seed IDs absent from a successful GET; local
@@ -2034,8 +2037,10 @@ public class LocalDatabaseManager: ObservableObject {
         }
 
         var seeds: MovLibraryJournal.Rows = [:]
-        for movie in movies where incoming[movie.id] == nil {
-            guard movie.userData != nil || movie.states?.first != nil else { continue }
+        let users = try modelContext.fetch(FetchDescriptor<UserMovieData>())
+        let legacy = try modelContext.fetch(FetchDescriptor<MovieState>())
+        let local = users.compactMap(\.movie) + legacy.compactMap(\.movie).filter { $0.userData == nil }
+        for movie in local where incoming[movie.id] == nil {
             // A legacy local record has no field-level edit history. Never
             // interpret its defaults as intentional removals.
             var item = libraryState(for: movie)
@@ -2054,7 +2059,7 @@ public class LocalDatabaseManager: ObservableObject {
 
     private func libraryState(for movie: MovieData) -> MinCloudMovLibraryItem {
         let row = movie.userData
-        let legacy = movie.states?.first
+        let legacy = row == nil ? movie.states?.first : nil
         return MinCloudMovLibraryItem(
             movieId: movie.id,
             isWatched: row?.isWatched ?? false,

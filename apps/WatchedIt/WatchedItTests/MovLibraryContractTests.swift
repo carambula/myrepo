@@ -46,12 +46,16 @@ struct MovLibraryContractTests {
         let reopened = MovLibraryJournal(defaults: defaults, scope: "first")
         #expect(reopened.pending["tmdb-1"] == sent)
         #expect(MovLibraryJournal(defaults: defaults, scope: "other").pending.isEmpty)
+        reopened.unmatched = [sent.movieId: Item(movieId: sent.movieId, isSaved: true, rating: .value(8))]
         let next = Item(movieId: "tmdb-1", isSaved: true, isOwnedDisc: false)
         reopened.enqueue([next])
         reopened.acknowledge([sent])
         #expect(reopened.pending["tmdb-1"] == next)
+        #expect(reopened.unmatched[sent.movieId] == sent)
         reopened.acknowledge([next])
         #expect(reopened.pending.isEmpty)
+        #expect(reopened.unmatched[sent.movieId]?.isSaved == true)
+        #expect(reopened.unmatched[sent.movieId]?.rating == .value(nil))
     }
 
     #if canImport(SwiftData)

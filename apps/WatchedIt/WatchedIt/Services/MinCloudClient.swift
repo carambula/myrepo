@@ -221,7 +221,7 @@ extension MinCloudMovLibraryItem {
         case movieId, isWatched, isSaved, isRewatched, isListened, isOwnedDisc, rating, notes, updatedAt
     }
 
-    init(from decoder: Decoder) throws {
+    nonisolated init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: CodingKeys.self)
         movieId = try data.decode(String.self, forKey: .movieId)
         isWatched = try data.decodeIfPresent(Bool.self, forKey: .isWatched)
@@ -234,7 +234,7 @@ extension MinCloudMovLibraryItem {
         updatedAt = try data.decodeIfPresent(String.self, forKey: .updatedAt)
     }
 
-    func encode(to encoder: Encoder) throws {
+    nonisolated func encode(to encoder: Encoder) throws {
         var data = encoder.container(keyedBy: CodingKeys.self)
         try data.encode(movieId, forKey: .movieId)
         try data.encodeIfPresent(isWatched, forKey: .isWatched)
@@ -431,11 +431,11 @@ actor MinCloudClient {
     }
 
     func pushLibrary(items: [MinCloudMovLibraryItem], sessionToken: String) async throws {
-        guard MinCloudSettings.token == sessionToken else { throw MinCloudError.notSignedIn }
         let data = try await request(
             path: "/v1/me/library/mov",
             method: "PATCH",
             authorized: true,
+            expectedToken: sessionToken,
             encodedBody: try JSONEncoder().encode(["items": items])
         )
         struct Receipt: Decodable { let ok: Bool; let count: Int }
@@ -463,6 +463,7 @@ actor MinCloudClient {
         path: String,
         method: String,
         authorized: Bool,
+        expectedToken: String? = nil,
         query: [URLQueryItem] = [],
         body: [String: Any]? = nil,
         encodedBody: Data? = nil
@@ -482,7 +483,7 @@ actor MinCloudClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         if authorized {
-            guard let token = MinCloudSettings.token else {
+            guard let token = MinCloudSettings.token, expectedToken == nil || expectedToken == token else {
                 throw MinCloudError.notSignedIn
             }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

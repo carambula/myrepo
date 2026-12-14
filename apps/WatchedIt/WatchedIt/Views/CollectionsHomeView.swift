@@ -980,6 +980,7 @@ private struct CollectionSectionRow: View {
                             artworkURLForSourceID: artworkURLForSourceID,
                             onTap: { onTapMovie(movie) }
                         )
+                        .letterboxdQuickActions(movie: movie)
                     }
                 }
                 .padding(.horizontal, leadingPadding)

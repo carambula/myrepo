@@ -42,16 +42,21 @@ describe("mov library patches", () => {
     try {
       await client.query(`CREATE TEMP TABLE user_library_mov (
         user_id text, movie_id text, is_saved boolean NOT NULL DEFAULT false,
+        is_rewatched boolean NOT NULL DEFAULT false, is_listened boolean NOT NULL DEFAULT false,
+        is_owned_disc boolean NOT NULL DEFAULT false,
         is_watched boolean NOT NULL DEFAULT false, rating int, notes text,
         updated_at timestamptz DEFAULT now(), PRIMARY KEY (user_id, movie_id))`);
       const apply = (patch: Record<string, unknown>) => {
         const { text, params } = statement(patch)!;
         return client.query(text, params);
       };
-      await apply({ rating: 8, notes: "keep", isWatched: true, isSaved: true });
-      await apply({ isSaved: false });
       const read = async () => (await client.query("SELECT * FROM user_library_mov")).rows[0];
+      await apply({ isSaved: true, isRewatched: true, isListened: true, isOwnedDisc: true });
+      assert.equal((await read()).is_watched, false);
+      await apply({ rating: 8, notes: "keep", isWatched: true });
+      await apply({ isSaved: false, isRewatched: false, isListened: false, isOwnedDisc: false });
       const before = await read();
+      assert.equal(before.is_watched, true);
       assert.equal(before.rating, 8);
       assert.equal(before.is_saved, false);
       assert.equal((await apply({ isSaved: false })).rowCount, 0);

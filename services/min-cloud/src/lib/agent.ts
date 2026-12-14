@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { query } from "../db.js";
 import { hashToken } from "./passwords.js";
+import { movieLibraryUpsert } from "./mov-library.js";
 import { ensurePodcast } from "./podcasts.js";
 import { config } from "../config.js";
 
@@ -214,19 +215,15 @@ const persistLibrary = async (userId: string, library: Library) => {
          last_updated = NOW()`,
       [movie.id, movie.tmdbId, movie.title, movie.year, movie.overview]
     );
-    await query(
-      `INSERT INTO user_library_mov (
-         user_id, movie_id, is_watched, is_saved, is_rewatched, is_listened, is_owned_disc, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-       ON CONFLICT (user_id, movie_id) DO UPDATE SET
-         is_watched = EXCLUDED.is_watched,
-         is_saved = EXCLUDED.is_saved,
-         is_rewatched = EXCLUDED.is_rewatched,
-         is_listened = EXCLUDED.is_listened,
-         is_owned_disc = EXCLUDED.is_owned_disc,
-         updated_at = NOW()`,
-      [userId, movie.id, movie.isRewatched || movie.isSaved, movie.isSaved, movie.isRewatched, movie.isListened, movie.isOwnedDisc]
-    );
+    // The agent library tracks collection and podcast flags, not viewing history.
+    const upsert = movieLibraryUpsert(userId, {
+      movieId: movie.id,
+      isSaved: movie.isSaved,
+      isRewatched: movie.isRewatched,
+      isListened: movie.isListened,
+      isOwnedDisc: movie.isOwnedDisc
+    });
+    if (upsert) await query(upsert.text, upsert.params);
   }
   for (const podcast of library.podcasts) {
     let podcastId = podcast.id;

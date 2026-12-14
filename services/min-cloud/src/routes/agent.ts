@@ -3,11 +3,13 @@ import { requireAdmin, requireUser, type AuthUser } from "../auth.js";
 import {
   AgentHttpError,
   createAgentConnection,
+  describeTools,
   invokeForToken,
   listToolsForToken,
   parseInvoke
 } from "../lib/agent.js";
 import { query } from "../db.js";
+import { importLibrary } from "../lib/agent-library.js";
 
 const router = Router();
 
@@ -24,8 +26,12 @@ const fail = (res: import("express").Response, error: unknown) => {
     res.status(error.status).json(error.toJSON());
     return;
   }
-  res.status(500).json({ error: "error", message: error instanceof Error ? error.message : "Unexpected error." });
+  res.status(500).json({ error: "error", message: "Unexpected agent error." });
 };
+
+router.get("/agent.json", (_req, res) => {
+  res.json({ cli: "/min-agent.mjs", account: "/#account", catalog: "/tools", invoke: "/invoke", tools: describeTools() });
+});
 
 router.get("/tools", async (req, res) => {
   try {
@@ -53,14 +59,46 @@ router.get("/v1/whoami", async (req, res) => {
   }
 });
 
+const owner = (req: Request) => (req as Request & { user: AuthUser }).user.id;
+
+router.get("/v1/agent/connections", requireUser, async (req, res) => {
+  const result = await query(
+    `SELECT id, name, scopes, created_at, last_used_at, revoked_at
+     FROM agent_connections WHERE user_id = $1 ORDER BY created_at DESC`, [owner(req)]
+  );
+  res.json({ connections: result.rows });
+});
+
+router.delete("/v1/agent/connections/:id", requireUser, async (req, res) => {
+  const result = await query(
+    `UPDATE agent_connections SET revoked_at = NOW() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+    [req.params.id, owner(req)]
+  );
+  if (!result.rowCount) {
+    res.status(404).json({ error: "Connection not found." });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+router.put("/v1/agent/snapshots/:app", requireUser, async (req, res) => {
+  try {
+    await importLibrary(owner(req), String(req.params.app), req.body?.library ?? req.body);
+    res.json({ ok: true });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
 router.post("/v1/agent/connections", requireUser, async (req, res) => {
   try {
-    const user = (req as Request & { user: AuthUser }).user;
     const created = await createAgentConnection({
-      userId: user.id,
+      userId: owner(req),
+      apps: req.body?.apps,
+      write: req.body?.write,
       name: typeof req.body?.name === "string" ? req.body.name : "VM agent"
     });
-    res.status(201).json(created);
+    res.set("Cache-Control", "no-store").status(201).json(created);
   } catch (error) {
     fail(res, error);
   }
@@ -80,9 +118,11 @@ router.post("/v1/admin/agent/connections", requireAdmin, async (req, res) => {
     }
     const created = await createAgentConnection({
       userId: String(user.rows[0].id),
+      apps: req.body?.apps,
+      write: req.body?.write,
       name: typeof req.body?.name === "string" ? req.body.name : "VM agent"
     });
-    res.status(201).json(created);
+    res.set("Cache-Control", "no-store").status(201).json(created);
   } catch (error) {
     fail(res, error);
   }

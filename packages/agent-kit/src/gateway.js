@@ -1,6 +1,6 @@
 import { createAuditEntry } from './audit.js';
 import { assertActiveConnection, assertScopes, findConnectionByToken, redactConnection } from './auth.js';
-import { APPS, AgentError, TOOLS, expandScopes, toolByName, toolsForScopes } from './protocol.js';
+import { APPS, AgentError, TOOLS, expandScopes, toolByName, toolsForScopes, validateInput } from './protocol.js';
 import { createUndoRecord, markUndone, pickUndoRecord, usableUndoRecords } from './undo.js';
 import { revertWrite, toolHandlers } from './tools.js';
 
@@ -20,7 +20,7 @@ export class AgentGateway {
   whoami(connection) {
     return {
       connection: redactConnection(connection),
-      apps: Object.values(APPS),
+      apps: Object.values(APPS).filter(app => expandScopes(connection.scopes).includes(`${app.id}.read`)),
       scopes: expandScopes(connection.scopes),
       tools: toolsForScopes(connection.scopes).map((tool) => tool.name),
     };
@@ -52,11 +52,17 @@ export class AgentGateway {
     }
     try {
       assertScopes(connection, tool.scopes);
-      const output = this.#dispatch(connection, tool, input ?? {});
+      if (!toolsForScopes(connection.scopes).includes(tool)) {
+        throw new AgentError('forbidden', 'This connection is read-only.', 403);
+      }
+      // Legacy clients sometimes send a redundant token. Only the transport authenticates.
+      const args = input && Object.hasOwn(input, 'token') ? { ...input } : input;
+      if (args && args !== input) delete args.token;
+      validateInput(tool, args);
+      const output = this.#dispatch(connection, tool, args);
       this.#audit(connection, tool.name, tool.app, input, true, null, output.undoId);
       return output;
     } catch (error) {
-      const code = error instanceof AgentError ? error.code : 'error';
       this.#audit(connection, tool.name, tool.app, input, false, error.message);
       throw error;
     }
@@ -133,6 +139,7 @@ export class AgentGateway {
       undoId: input.undoId,
       connectionId: connection.id,
     });
+    assertScopes(connection, [`${record.app}.write`]);
     revertWrite(this.store.state.library, record);
     const index = this.store.state.undo.findIndex((item) => item.id === record.id);
     this.store.state.undo[index] = markUndone(record);

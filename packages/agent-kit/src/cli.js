@@ -1,27 +1,29 @@
 #!/usr/bin/env node
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { remoteClient, reportError, runAction, usage } from '../../../services/min-cloud/public/min-agent.mjs';
 import { createConnection, mcpConfigSnippet, redactConnection } from './auth.js';
 import { AgentGateway } from './gateway.js';
 import { createAgentHttpServer } from './http.js';
 import { createMcpServer } from './mcp.js';
-import { APP_IDS, allScopes, expandScopes } from './protocol.js';
+import { AgentError, allScopes, toolsForScopes } from './protocol.js';
 import { FileStore, defaultHomeDir } from './store.js';
 
 function printHelp() {
-  console.log(`min-agent — connect an agent to the min apps suite
+  console.log(`${usage}
 
-Usage:
+Workspace only (local store, unless MIN_AGENT_URL is set for actions):
   min-agent init [--name NAME] [--read-only] [--apps mov,pod,fit]
   min-agent connections
   min-agent revoke <connection-id>
   min-agent mcp
   min-agent serve [--host 127.0.0.1] [--port 4732]
-  min-agent call <tool> [--json '{...}']
   min-agent import-library <file.json>
   min-agent export-library
 
 Environment:
-  MIN_AGENT_TOKEN   Bearer token for mcp / serve / call
+  MIN_AGENT_TOKEN   Bearer token for mcp and actions
   MIN_AGENT_HOME    State directory (default ~/.min-apps/agent)
 `);
 }
@@ -32,33 +34,13 @@ function argValue(args, flag, fallback) {
   return args[index + 1];
 }
 
-function parseApps(args) {
-  const raw = argValue(args, '--apps', '');
-  if (!raw) return APP_IDS;
-  return raw.split(',').map((item) => item.trim()).filter(Boolean);
-}
-
-function scopesFor(args) {
-  const apps = parseApps(args);
-  const readOnly = args.includes('--read-only');
-  const scopes = ['undo', 'audit'];
-  for (const app of apps) {
-    scopes.push(`${app}.read`);
-    if (!readOnly) scopes.push(`${app}.write`);
-  }
-  return expandScopes(scopes);
-}
-
 function store() {
   return new FileStore(defaultHomeDir());
 }
 
 function requireToken() {
   const token = process.env.MIN_AGENT_TOKEN;
-  if (!token) {
-    console.error('MIN_AGENT_TOKEN is required.');
-    process.exit(1);
-  }
+  if (!token) throw new AgentError('unauthorized', 'MIN_AGENT_TOKEN is required.', 401);
   return token;
 }
 
@@ -69,11 +51,21 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
+  if (process.env.MIN_AGENT_URL) {
+    const remote = remoteClient(process.env.MIN_AGENT_URL, requireToken());
+    console.log(JSON.stringify(await runAction(remote, argv), null, 2));
+    return;
+  }
+
   if (command === 'init') {
+    const { values } = parseArgs({ args, options: {
+      name: { type: 'string', default: 'Local agent' },
+      apps: { type: 'string' }, 'read-only': { type: 'boolean' },
+    } });
     const file = store();
     const { connection, token } = createConnection({
-      name: argValue(args, '--name', 'Local agent'),
-      scopes: scopesFor(args),
+      name: values.name,
+      scopes: allScopes({ write: !values['read-only'], apps: values.apps?.split(',').map(item => item.trim()) }),
     });
     file.state.connections.push(connection);
     file.persist();
@@ -84,7 +76,7 @@ async function main(argv = process.argv.slice(2)) {
       mcp: mcpConfigSnippet({
         token,
         command: 'node',
-        args: [new URL('./cli.js', import.meta.url).pathname, 'mcp'],
+        args: [fileURLToPath(import.meta.url), 'mcp'],
       }),
     }, null, 2));
     return;
@@ -101,8 +93,7 @@ async function main(argv = process.argv.slice(2)) {
     const file = store();
     const connection = file.state.connections.find((item) => item.id === id);
     if (!connection) {
-      console.error('Connection not found.');
-      process.exit(1);
+      throw new AgentError('not_found', 'Connection not found.', 404);
     }
     connection.revokedAt = new Date().toISOString();
     file.persist();
@@ -126,22 +117,13 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  if (command === 'call') {
-    const name = args[0];
-    const json = argValue(args, '--json', '{}');
-    const gateway = new AgentGateway(store());
-    const result = await gateway.call(requireToken(), name, JSON.parse(json));
-    console.log(JSON.stringify(result, null, 2));
-    return;
-  }
-
   if (command === 'import-library') {
     const filePath = args[0];
     const { readFileSync } = await import('node:fs');
     const library = JSON.parse(readFileSync(filePath, 'utf8'));
     const file = store();
     file.replaceLibrary(library.library || library);
-    console.log(JSON.stringify({ ok: true, imported: Object.keys(file.state.library) }, null, 2));
+    console.log(JSON.stringify({ ok: true, imported: Object.keys(library.library || library) }, null, 2));
     return;
   }
 
@@ -151,17 +133,19 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  console.error(`Unknown command: ${command}`);
-  printHelp();
-  process.exit(1);
+  const token = requireToken();
+  const gateway = new AgentGateway(store());
+  const client = {
+    source: 'local',
+    catalog: () => toolsForScopes(gateway.authenticate(token).scopes),
+    call: (name, input) => gateway.call(token, name, input),
+  };
+  console.log(JSON.stringify(await runAction(client, argv), null, 2));
 }
 
-const invoked = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const invoked = process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1]);
 if (invoked) {
-  main().catch((error) => {
-    console.error(error.message);
-    process.exit(1);
-  });
+  main().catch(reportError);
 }
 
 export { main, allScopes };

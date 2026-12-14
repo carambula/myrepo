@@ -1,23 +1,11 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { emptyLibrary, importSnapshot } from './tools.js';
 
 const STORE_VERSION = 1;
 
-export function emptyLibrary() {
-  return {
-    movies: [],
-    podcasts: [],
-    listeningHistory: [],
-    channels: [],
-    watchState: [],
-    races: [],
-    bikes: [],
-    rides: [],
-    timers: [],
-    activeTimerId: null,
-  };
-}
+export { emptyLibrary };
 
 export function emptyState() {
   return {
@@ -79,7 +67,7 @@ export class FileStore {
   }
 
   replaceLibrary(library) {
-    this.state.library = { ...emptyLibrary(), ...library };
+    this.state.library = importSnapshot(this.state.library, library);
     this.persist();
   }
 

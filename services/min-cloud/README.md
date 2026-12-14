@@ -106,7 +106,10 @@ mincloud.baseURL = http://localhost:4000
 - `GET /v1/admin/health` `POST /v1/admin/jobs/:name`
 - Ingest enrich uses the same podcast title cleaning and TMDB best-match rules as the local WatchedIt editor (`‘Toy Story 5’ With Bill Simmons…` → Toy Story 5)
 - `GET /api/history` `POST /api/history/snapshots` `POST /api/history/snapshots/:id/restore` `POST /api/history/audit/:id/revert`
-- `GET /tools` `POST /invoke` — agent JSON API. `Authorization: Bearer minagt_…`. Create a token with `POST /v1/agent/connections` (signed-in user) or `POST /v1/admin/agent/connections` `{ "email": "you@…" }` (admin). Or set Railway `MIN_CLOUD_AGENT_TOKEN` + `AGENT_USER_EMAIL` so a VM can call the live URL immediately.
+- `GET /agent.json` — public action descriptions and links. `GET /min-agent.mjs` — [standalone CLI and setup guide](../../packages/agent-kit/README.md).
+- `GET /tools` and `POST /invoke` — permitted catalog and invocation, `Authorization: Bearer minagt_…`. Scope checks apply to direct calls, discovery and undo. The bootstrap connection stays limited to mov and pod.
+- Signed-in human only: `GET /v1/agent/connections`, `POST /v1/agent/connections` with `{ "name": "Assistant", "apps": ["mov", "fit"], "write": false }`, `DELETE /v1/agent/connections/:id`. `apps` accepts `mov,pod,vid,cyc,spin,fit` as an array. Legacy requests omitting both settings retain mov and pod read/write access. Account defaults to read only.
+- `PUT /v1/agent/snapshots/:app` — human session only, accepts native library JSON for vid, cyc, spin or fit. Replaces supplied collections and expires previous undo records for that app. No device sync. Mov and pod use their existing user-library tables, with separate agent listening history.
 
 ## Catalog version control
 

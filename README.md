@@ -19,7 +19,7 @@ Monorepo for the min apps suite and their shared design system.
 |---------|------|-------------|
 | `@min-apps/design-system` | `packages/design-system` | Shared tokens, themes, components, layouts, and utilities |
 | `@min-apps/design-studio` | `packages/design-studio` | Web tool for browsing tokens, previewing themes, and managing the design system |
-| `@min-apps/agent-kit` | `packages/agent-kit` | MCP / HTTP agent gateway, scoped tokens, and undo journal |
+| `@min-apps/agent-kit` | `packages/agent-kit` | CLI, MCP and HTTP agent gateway, scoped tokens, and undo journal |
 | **Min Cloud** | `services/min-cloud` | Railway web service for mov min + pod min (catalog, notifications, accounts, admin) and the shared ideas/feedback loop for all min apps |
 
 ## Feedback / ideas
@@ -110,14 +110,11 @@ See the design system [README](./packages/design-system/README.md) for full docu
 
 ## Agent access
 
-Every min app is agent-ready. An agent can connect with **read** and/or **write** scopes, see your library (movies watched or saved, podcasts listened to, timers, and so on), and make changes that stay undoable for 7 days.
+In **Min Cloud → Account → Agent access**, choose apps and read-only or read/write access. Download the Node CLI and give the agent its own `MIN_AGENT_TOKEN` through its secret store. Run `node min-agent.mjs catalog` to discover the granted actions.
 
-1. In any app: **Account → Agents → Create connection** (or `node packages/agent-kit/src/cli.js init`).
-2. Copy the token into your agent’s MCP config. See [`packages/agent-kit/README.md`](./packages/agent-kit/README.md).
-3. Call tools such as `list_movies`, `set_movie_saved`, `list_listening_history`, `follow_podcast`, `create_timer`, or `start_timer`.
-4. Undo accidents with `undo` or **Account → Agents → Undo last agent write**.
+Movie and podcast library changes use the account's Min Cloud records. Video, race, bike, ride and timer actions use explicit snapshots; they don't sync back to the phone. Device, local gateway and cloud tokens are separate.
 
-On-device, the same actions are also App Intents (Siri / Shortcuts / Apple Intelligence).
+See the [CLI guide and extension pattern](./packages/agent-kit/README.md) for all six apps, undo, local use, and tests.
 
 ## License
 

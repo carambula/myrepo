@@ -1,0 +1,15 @@
+---
+description: Keep user-facing min app records and exports available to external agents via the shared CLI.
+globs: apps/**/*.swift,services/min-cloud/src/**/*,services/min-cloud/public/**/*,packages/agent-kit/**/*
+alwaysApply: false
+---
+
+# Agent parity for the min apps
+
+When a person can read, create, edit, remove or export a record, include the corresponding agent action or document the concrete exception in `packages/agent-kit/README.md` in the same change.
+
+1. Register the action, fields, scope, limits and id alternatives in `services/min-cloud/src/lib/agent-protocol.js`. Expose a list/get read that returns the ids and values needed to change and verify that record. Page bounded reads; never silently truncate exports.
+2. Use the shared engine in `agent-tools.js` for local CLI, HTTP, MCP and Min Cloud. Prefer first-party storage and domain helpers in `agent-library.ts`. Never imply a snapshot write changed a device. Include new fields in the app's native JSON exporter.
+3. Grant `<app>.read` for reads and exports, `<app>.write` for edits. Enforce grants on the server as well as in discovery. Bind all reads and writes to the authenticated account; never rely on a user id from arguments. Keep sign-in, connection management, consent, device permissions, snapshot replacement and admin operations human-only.
+4. Reject invalid inputs, empty patches and ambiguous targets without mutation. Don't invent user-owned data. Confirm destructive actions explicitly. Return the changed record and journal before/after patches so the caller can undo their own write. Never put credentials into receipts, logs or documentation.
+5. Test the catalog, CLI round-trip, missing or invalid inputs, rejected scopes, cross-account isolation and undo in `packages/agent-kit/test` and `services/min-cloud/test/agent-integration.test.ts`. Update the CLI examples and `min-apps-agent` skill with the feature.

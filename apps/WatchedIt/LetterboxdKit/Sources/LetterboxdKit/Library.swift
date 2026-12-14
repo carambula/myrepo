@@ -78,13 +78,14 @@ public struct LetterboxdPreview: Sendable {
         let byTMDB = Dictionary(grouping: catalog) { $0.tmdb.map { "tmdb-\($0)" } ?? $0.id }
         var known: [String: String] = [:]
         for entry in previous {
-            if let movieID = entry.movieID, ids.contains(movieID) { known[entry.matchKey] = movieID }
+            if let movieID = entry.movieID { known[entry.matchKey] = movieID }
         }
         ambiguous.removeAll()
         for i in rows.indices {
             let row = rows[i]
             if let id = known[row.matchKey] {
-                rows[i].movieID = id
+                // Keep explicit corrections even if this device has a smaller catalog.
+                rows[i].movieID = byTMDB[id]?.first?.id ?? id
             } else if !row.filmID.isEmpty {
                 // A conflicting ID must not silently fall back to a similar title.
                 rows[i].movieID = ids.contains(row.filmID) ? row.filmID : byTMDB[row.filmID]?.first?.id
@@ -157,7 +158,7 @@ public struct LetterboxdSnapshot: Codable, Sendable {
     }
 
     public mutating func undo() {
-        let batch = Dictionary(uniqueKeysWithValues: changes.map { ($0.imported.id, $0) })
+        let batch = Dictionary(changes.map { ($0.imported.id, $0) }, uniquingKeysWith: { first, _ in first })
         entries = entries.compactMap { entry in
             guard let change = batch[entry.id], change.imported == entry else { return entry }
             return change.previous

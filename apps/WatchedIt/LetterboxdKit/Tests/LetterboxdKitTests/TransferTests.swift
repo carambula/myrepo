@@ -89,6 +89,19 @@ final class TransferTests: XCTestCase {
         XCTAssertTrue(snapshot.entries.isEmpty)
     }
 
+    func testOutOfCatalogCorrectionAndListDescriptionsSurviveReimport() throws {
+        let files = ["lists/picks.csv": "Position,Name,Year,URL,Description\n1,東京,2020,https://boxd.it/abc,Keep me"]
+        var preview = try read(files)
+        let original = try XCTUnwrap(preview.rows.first)
+        XCTAssertEqual(original.text, "Keep me")
+        XCTAssertEqual(try LetterboxdArchive.csv(LetterboxdExport.parts([original], includeText: false)[0])[1][2],
+                       original.uri)
+        preview.correct(original, to: "tmdb-55")
+        var next = try read(files)
+        next.resolve(catalog: [], previous: preview.rows)
+        XCTAssertEqual(next.rows, preview.rows)
+    }
+
     func testExportBoundaries() throws {
         var row = LetterboxdEntry(kind: "reviews", title: "Paris, Texas", year: 1984)
         row.text = "A \"review\"\n東京"
@@ -97,7 +110,7 @@ final class TransferTests: XCTestCase {
         let one = try LetterboxdExport.parts([row], includeText: true)[0]
         let split = try LetterboxdExport.parts([row, row], includeText: true, limit: one.count)
         XCTAssertEqual(split, [one, one])
-        XCTAssertEqual(try LetterboxdArchive.csv(one)[1], ["5", "", row.title, "1984", "1", "", "", "", row.text])
+        XCTAssertEqual(try LetterboxdArchive.csv(one)[1], ["5", "", "", row.title, "1984", "1", "", "", "", row.text])
         XCTAssertEqual(try LetterboxdArchive.csv(LetterboxdExport.parts([row], includeText: false)[0])[1].last, "")
         XCTAssertThrowsError(try LetterboxdExport.parts([row], includeText: true, limit: one.count - 1))
         XCTAssertEqual(try Archive(data: LetterboxdExport.zip(split), accessMode: .read).map(\.path), ["part-1.csv", "part-2.csv"])

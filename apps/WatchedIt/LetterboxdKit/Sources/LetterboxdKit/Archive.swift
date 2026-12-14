@@ -104,6 +104,11 @@ public enum LetterboxdArchive {
             preview.warnings.append("Skipped \(path)")
             return
         }
+        guard components.contains("lists") || liked || name == "films" || kinds.contains(name) ||
+                !path.contains("/") else {
+            preview.warnings.append("Unsupported file: \(path)")
+            return
+        }
         let rows = try csv(data)
         let isList = components.contains("lists") || rows.first?.first?.hasPrefix("Letterboxd list export") == true ||
             rows.first?.first == "Position"
@@ -150,7 +155,7 @@ public enum LetterboxdArchive {
             entry.rewatch = yes("rewatch")
             entry.spoiler = yes("containsspoilers") || yes("spoilers")
             entry.tags = field("tags")
-            entry.text = isList ? field("notes") : field("review")
+            entry.text = isList ? (fields["notes"] ?? field("description")) : field("review")
             if isList {
                 entry.list = listName
                 entry.ranked = ranked
@@ -167,8 +172,8 @@ public enum LetterboxdArchive {
     }
 
     private static func validDate(_ value: String) -> Bool {
+        guard value.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil else { return false }
         let parts = value.split(separator: "-").compactMap { Int($0) }
-        guard value.count == 10, parts.count == 3 else { return false }
         return DateComponents(calendar: Calendar(identifier: .gregorian),
                               year: parts[0], month: parts[1], day: parts[2]).isValidDate
     }

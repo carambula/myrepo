@@ -56,7 +56,9 @@ struct QueueView: View {
                             }
                         }
                         .onMove { source, destination in
+                            let movedIDs = source.map { playbackService.state.queue[$0].id }
                             playbackService.state.queue.move(fromOffsets: source, toOffset: destination)
+                            playbackService.markManuallyQueued(movedIDs)
                         }
                     }
                 }

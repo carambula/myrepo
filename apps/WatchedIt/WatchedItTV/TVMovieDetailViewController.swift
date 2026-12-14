@@ -146,7 +146,21 @@ final class TVMovieDetailViewController: UIViewController {
         qr.layer.magnificationFilter = .nearest
         qr.widthAnchor.constraint(equalToConstant: 320).isActive = true
         qr.heightAnchor.constraint(equalTo: qr.widthAnchor).isActive = true
-        let prompt = makeFocusableBodyLabel("Scan with your phone to open \(movie.title) on Letterboxd.")
+        let entries = LetterboxdLibrary.shared.entries.filter { $0.movieID == movie.id }
+        let diary = entries.filter { $0.kind == "diary" && !$0.date.isEmpty }.sorted { $0.date > $1.date }
+        var metadata: [String] = []
+        if let rating = entries.first(where: { $0.kind == "ratings" })?.rating ?? diary.first?.rating {
+            metadata.append("Your rating: \((Double(rating) / 2).formatted()) ★")
+        }
+        if let last = diary.first {
+            metadata.append("Last watched: \(last.date)")
+            if diary.count > 1 {
+                metadata.append("Earlier: " + diary.dropFirst().prefix(3).map(\.date).joined(separator: "   "))
+            }
+        }
+        var text = "Scan with your phone to open \(movie.title) on Letterboxd."
+        if !metadata.isEmpty { text += "\n" + metadata.joined(separator: "   ") }
+        let prompt = makeFocusableBodyLabel(text)
         let row = UIStackView(arrangedSubviews: [qr, prompt])
         row.alignment = .center
         row.spacing = 24

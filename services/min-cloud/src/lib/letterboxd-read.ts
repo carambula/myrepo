@@ -40,7 +40,7 @@ const log = z.object({
   id: lid, owner, privacyPolicy: z.string(), whenUpdated: z.string(),
   film: film.optional(), production, rating,
   diaryDetails: z.object({ diaryDate: z.iso.date(), rewatch: z.boolean() }).nullish(),
-  review: z.unknown(), tags2: z.array(z.object({ displayTag: z.string() })).optional()
+  review: z.object({}).nullish(), tags2: z.array(z.object({ displayTag: z.string() })).optional()
 });
 const list = z.object({
   id: lid, owner, name: z.string(), published: z.boolean(), sharePolicy: z.string(),

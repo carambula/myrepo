@@ -72,23 +72,37 @@ final class TimerAgentService: AgentLibraryExporting {
     }
 
     func exportLibraryJSON(context: ModelContext) throws -> Data {
+        struct TimerExport: Codable {
+            let id: String
+            let title: String
+            let reps: Int
+            let workSeconds: Int
+            let restSeconds: Int
+            let intervalType: String
+            let completedCount: Int
+        }
+        struct Payload: Codable {
+            let timers: [TimerExport]
+        }
+
         let timers = try list(context: context)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let payload: [String: Any] = [
-            "timers": try timers.map { timer -> [String: Any] in
-                [
-                    "id": try encoder.encode(timer.persistentModelID).base64EncodedString(),
-                    "title": timer.displayTitle,
-                    "reps": timer.reps,
-                    "workSeconds": timer.workSeconds,
-                    "restSeconds": timer.restSeconds,
-                    "intervalType": timer.intervalTypeRawValue,
-                    "completedCount": timer.completedCount
-                ]
+        let payload = Payload(
+            timers: timers.map { timer in
+                TimerExport(
+                    // PersistentIdentifier is not reliably Encodable across SwiftData SDKs.
+                    id: String(describing: timer.persistentModelID),
+                    title: timer.displayTitle,
+                    reps: timer.reps,
+                    workSeconds: timer.workSeconds,
+                    restSeconds: timer.restSeconds,
+                    intervalType: timer.intervalTypeRawValue,
+                    completedCount: timer.completedCount
+                )
             }
-        ]
-        return try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(payload)
     }
 
     func undoLastAgentWrite() throws -> String {

@@ -311,7 +311,8 @@ test('CLI runs typed, scoped actions, stdin JSON, disambiguation and undo across
   assert.equal(cli(['mov', 'create_timer'], 1).error, 'invalid_input');
   assert.equal(cli(['fit', 'create-timer', '--reps', '0'], 1).error, 'invalid_input');
   assert.equal(cli(['call', 'create_timer', '--json', '[]'], 1).error, 'invalid_input');
-  assert.equal(cli(['init', '--apps', 'unknown'], 1).error, 'unknown_app');
+  assert.equal(cli(['init', '--apps', 'mov'], 1).error, 'forbidden');
+  assert.equal(cli(['export-library'], 1).error, 'forbidden');
   const first = cli(['fit', 'create-timer', '--title', 'Intervals', '--work-seconds', '30']);
   assert.equal(first.timer.workSeconds, 30);
   const second = cli(['write', 'create_timer', '--json', '-'], 0, '{"title":"Intervals"}');
@@ -346,4 +347,18 @@ test('snapshot imports preserve siblings; lists page and writes are reversible',
   await call('delete_ride', { id: ride.id, confirm: true });
   await call('undo');
   assert.equal((await call('list_rides')).rides[0].notes, 'Rain');
+});
+
+test('long-running gateways respect imports and revocations from owner CLI processes', async () => {
+  const { dir, gateway, token } = tempStore();
+  assert.throws(() => allScopes({ apps: ['unknown'] }), { code: 'unknown_app' });
+  const write = await gateway.call(token, 'create_timer', { title: 'Old' });
+  const owner = new FileStore(dir);
+  owner.replaceLibrary({ timers: [{ title: 'Replacement' }] });
+  await assert.rejects(gateway.call(token, 'undo', { undoId: write.undoId }), { code: 'undo_expired' });
+  assert.equal((await gateway.call(token, 'list_timers')).timers[0].title, 'Replacement');
+  owner.refresh();
+  owner.state.connections[0].revokedAt = new Date().toISOString();
+  owner.persist();
+  await assert.rejects(gateway.call(token, 'list_timers'), { code: 'revoked' });
 });

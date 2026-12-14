@@ -13,6 +13,8 @@ export class AgentGateway {
   }
 
   authenticate(token) {
+    // A separate CLI process can revoke the token or import a newer snapshot.
+    this.store.refresh?.();
     const connection = findConnectionByToken(this.store.state.connections, token);
     return assertActiveConnection(connection);
   }
@@ -125,7 +127,6 @@ export class AgentGateway {
       }
       undoId = record.id;
     }
-    this.store.persist();
     return {
       ok: true,
       ...(output.result ? output.result : output),
@@ -143,7 +144,6 @@ export class AgentGateway {
     revertWrite(this.store.state.library, record);
     const index = this.store.state.undo.findIndex((item) => item.id === record.id);
     this.store.state.undo[index] = markUndone(record);
-    this.store.persist();
     return {
       ok: true,
       undone: {

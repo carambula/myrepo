@@ -57,6 +57,10 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
+  if (process.env.MIN_AGENT_TOKEN && ['init', 'connections', 'revoke', 'import-library', 'export-library'].includes(command)) {
+    throw new AgentError('forbidden', 'Owner command unavailable in agent mode. Use catalog for scoped actions.', 403);
+  }
+
   if (command === 'init') {
     const { values } = parseArgs({ args, options: {
       name: { type: 'string', default: 'Local agent' },

@@ -146,4 +146,15 @@ struct LetterboxdLinkStore {
     func movieID(for link: LetterboxdLink) -> String? {
         defaults.dictionary(forKey: matchesKey)?[link.canonical.absoluteString] as? String
     }
+
+    /// Look up an entire transfer with one read of the user's canonical URL mappings.
+    func matches(for uris: Set<String>) -> [String: String] {
+        guard let saved = defaults.dictionary(forKey: matchesKey), !saved.isEmpty else { return [:] }
+        var result: [String: String] = [:]
+        for uri in uris where !uri.isEmpty {
+            guard let url = URL(string: uri), let link = LetterboxdLink(url) else { continue }
+            result[uri] = saved[link.canonical.absoluteString] as? String
+        }
+        return result
+    }
 }

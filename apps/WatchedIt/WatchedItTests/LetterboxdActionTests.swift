@@ -109,6 +109,8 @@ struct LetterboxdActionTests {
         store.match(short, to: "movie-1")
         #expect(store.movieID(for: same) == "movie-1")
         #expect(store.movieID(for: other) == nil)
+        let imported = store.matches(for: ["https://boxd.it/AbC", "https://boxd.it/abc", ""])
+        #expect(imported == ["https://boxd.it/AbC": "movie-1"])
         store.match(same, to: nil)
         #expect(store.movieID(for: short) == nil)
         #expect(store.bookmarks == [short.original])

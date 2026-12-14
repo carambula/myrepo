@@ -82,6 +82,7 @@ struct LetterboxdExportView: View {
     private func loadSources() {
         let db = LocalDatabaseManager.shared
         let states = db.letterboxdExportState()
+        let imdb = db.letterboxdIMDbIDs()
         var groups = Dictionary(grouping: LetterboxdLibrary.shared.entries, by: \.section)
         for name in groups.keys {
             groups[name]?.sort { ($0.position ?? 0) < ($1.position ?? 0) }
@@ -90,7 +91,7 @@ struct LetterboxdExportView: View {
         for movie in db.movies {
             var row = LetterboxdEntry(kind: "list", title: movie.title, year: movie.year)
             row.movieID = movie.id
-            row.filmID = movie.tmdbId.map { "tmdb-\($0)" } ?? movie.id
+            row.filmID = movie.tmdbId.map { "tmdb-\($0)" } ?? imdb[movie.id].map { "imdb-\($0)" } ?? movie.id
             all.append(row)
             if movie.isSaved { saved.append(row) }
             if let state = states[movie.id], state.watched || state.rating != nil {

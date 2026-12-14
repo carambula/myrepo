@@ -70,6 +70,23 @@ final class TransferTests: XCTestCase {
         XCTAssertEqual(snapshot.entries.first?.movieID, films[1].id)
     }
 
+    func testIMDbAliasesAndSavedLinksOverrideAmbiguousTitles() throws {
+        var preview = try read(["watched.csv": """
+            Name,imdbID,Letterboxd URI
+            Crash,tt0115964,
+            Crash,,https://boxd.it/a
+            Unknown,tt9999999,
+            """])
+        let catalog = [
+            Film(id: "episode-1", title: "Crash", year: 1996, imdb: "tt0115964"),
+            Film(id: "tmdb-2", title: "Crash", year: 2004, imdb: "tt9999999"),
+            Film(id: "episode-3", title: "Unknown", year: 2004, imdb: "tt9999999")
+        ]
+        preview.resolve(catalog: catalog, previous: [], linkMatches: ["https://boxd.it/a": "tmdb-2"])
+        XCTAssertEqual(preview.rows.map(\.movieID), ["episode-1", "tmdb-2", nil])
+        XCTAssertEqual(preview.ambiguous, [preview.rows[2].id])
+    }
+
     func testRelationshipReconciliationDoesNotTouchOtherTypesOrUndoLaterEdits() {
         var view = LetterboxdEntry(kind: "diary", title: "Film")
         view.movieID = "tmdb-1"

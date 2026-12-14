@@ -66,15 +66,6 @@ public final class LetterboxdLibrary: ObservableObject {
         return (rating, diary.map(\.date))
     }
 
-    func preview(_ input: LetterboxdPreview) -> LetterboxdPreview {
-        let catalog = LocalDatabaseManager.shared.movies.map {
-            Film(id: $0.id, title: $0.title, year: $0.year, director: $0.credits?.director, tmdb: $0.tmdbId)
-        }
-        var result = input
-        result.resolve(catalog: catalog, previous: entries)
-        return result
-    }
-
     func apply(_ rows: [LetterboxdEntry]) throws {
         guard loadError == nil else { throw CocoaError(.fileReadCorruptFile) }
         var copy = snapshot

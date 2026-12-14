@@ -6,13 +6,15 @@ public struct Film: Hashable, Sendable {
     public let year: Int?
     public let director: String?
     public let tmdb: Int?
+    public let imdb: String?
 
-    public init(id: String, title: String, year: Int?, director: String? = nil, tmdb: Int? = nil) {
+    public init(id: String, title: String, year: Int?, director: String? = nil, tmdb: Int? = nil, imdb: String? = nil) {
         self.id = id
         self.title = title
         self.year = year
         self.director = director
         self.tmdb = tmdb
+        self.imdb = imdb
     }
 }
 
@@ -72,11 +74,15 @@ public struct LetterboxdPreview: Sendable {
     public var ambiguous: Set<String> = []
     public init() {}
 
-    public mutating func resolve(catalog: [Film], previous: [LetterboxdEntry]) {
+    public mutating func resolve(catalog: [Film], previous: [LetterboxdEntry], linkMatches: [String: String] = [:]) {
         let ids = Set(catalog.map(\.id))
         let byTitle = Dictionary(grouping: catalog) { normalized($0.title) }
-        let byTMDB = Dictionary(grouping: catalog) { $0.tmdb.map { "tmdb-\($0)" } ?? $0.id }
-        var known: [String: String] = [:]
+        var external: [String: Set<String>] = [:]
+        for film in catalog {
+            if let tmdb = film.tmdb { external["tmdb-\(tmdb)", default: []].insert(film.id) }
+            if let imdb = film.imdb { external["imdb-\(imdb)", default: []].insert(film.id) }
+        }
+        var known = linkMatches
         for entry in previous {
             if let movieID = entry.movieID { known[entry.matchKey] = movieID }
         }
@@ -85,10 +91,16 @@ public struct LetterboxdPreview: Sendable {
             let row = rows[i]
             if let id = known[row.matchKey] {
                 // Keep explicit corrections even if this device has a smaller catalog.
-                rows[i].movieID = byTMDB[id]?.first?.id ?? id
+                rows[i].movieID = !ids.contains(id) && external[id]?.count == 1 ? external[id]?.first : id
             } else if !row.filmID.isEmpty {
                 // A conflicting ID must not silently fall back to a similar title.
-                rows[i].movieID = ids.contains(row.filmID) ? row.filmID : byTMDB[row.filmID]?.first?.id
+                let matches = external[row.filmID] ?? []
+                if ids.contains(row.filmID) {
+                    rows[i].movieID = row.filmID
+                } else {
+                    rows[i].movieID = matches.count == 1 ? matches.first : nil
+                    if matches.count > 1 { ambiguous.insert(row.id) }
+                }
             } else {
                 let matches = (byTitle[normalized(row.title)] ?? []).filter { film in
                     (row.year == nil || film.year == row.year) &&

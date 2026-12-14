@@ -1,10 +1,12 @@
 const toastEl = document.getElementById("toast");
 const tokenKey = "mincloud.token";
 
+let toastTimer;
 const toast = (message) => {
+  clearTimeout(toastTimer);
   toastEl.textContent = message;
   toastEl.classList.remove("hidden");
-  setTimeout(() => toastEl.classList.add("hidden"), 2400);
+  toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2400);
 };
 
 const token = () => localStorage.getItem(tokenKey);
@@ -17,7 +19,7 @@ const api = async (path, options = {}) => {
   const response = await fetch(path, { ...options, headers });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || "Request failed");
+    throw new Error(data.message || data.error || "Request failed");
   }
   return data;
 };
@@ -60,10 +62,114 @@ const renderPodcasts = (podcasts) => {
     .join("");
 };
 
+const agentPath = "/v1/agent/connections";
+const agentList = document.getElementById("agentList");
+const agentValue = document.getElementById("agentValue");
+const agentForm = document.getElementById("agentForm");
+const snapshotForm = document.getElementById("snapshotForm");
+
+const hideAgentToken = () => {
+  agentValue.value = "";
+  agentValue.type = "password";
+  document.getElementById("agentSecret").classList.add("hidden");
+};
+document.getElementById("agentDone").addEventListener("click", hideAgentToken);
+document.getElementById("agentCopy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(agentValue.value);
+    toast("Token copied");
+  } catch {
+    agentValue.type = "text";
+    agentValue.select();
+    toast("Copy the selected token manually.");
+  }
+});
+
+async function refreshAgents() {
+  const session = token();
+  try {
+    const { connections } = await api(agentPath);
+    if (session !== token()) return;
+    agentList.replaceChildren();
+    for (const connection of connections.filter(item => !item.revoked_at)) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const label = document.createElement("div");
+      label.textContent = connection.name;
+      const access = document.createElement("div");
+      access.className = "meta";
+      access.textContent = connection.scopes.filter(scope => scope.includes(".")).join("   ");
+      label.append(access);
+      const revoke = document.createElement("button");
+      revoke.className = "secondary";
+      revoke.textContent = "Revoke";
+      revoke.onclick = async () => {
+        if (!confirm(`Revoke access for ${connection.name}?`)) return;
+        try {
+          await api(`${agentPath}/${connection.id}`, { method: "DELETE" });
+          hideAgentToken();
+          toast("Connection revoked");
+          await refreshAgents();
+        } catch (error) {
+          toast(error.message);
+        }
+      };
+      row.append(label, revoke);
+      agentList.append(row);
+    }
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+agentForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const data = new FormData(agentForm);
+  const apps = data.getAll("apps");
+  if (!apps.length) return toast("Choose at least one app.");
+  const session = token();
+  const button = agentForm.querySelector("button");
+  button.disabled = true;
+  try {
+    const result = await api(agentPath, {
+      method: "POST",
+      body: JSON.stringify({ apps, name: data.get("name"), write: data.get("permission") === "write" })
+    });
+    if (session !== token()) return;
+    agentForm.reset();
+    agentValue.value = result.token;
+    document.getElementById("agentSecret").classList.remove("hidden");
+    agentValue.select();
+    await refreshAgents();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+snapshotForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const data = new FormData(snapshotForm);
+  try {
+    const library = JSON.parse(data.get("library"));
+    if (!confirm(`Replace the ${data.get("app")} min snapshot and expire its previous undo history?`)) return;
+    await api(`/v1/agent/snapshots/${data.get("app")}`, { method: "PUT", body: JSON.stringify(library) });
+    snapshotForm.reset();
+    toast("Snapshot imported");
+  } catch (error) {
+    toast(error instanceof SyntaxError ? "Invalid library JSON." : error.message);
+  }
+});
+
 const refreshAuth = async () => {
   const signedOut = document.getElementById("signedOut");
   const signedIn = document.getElementById("signedIn");
   if (!token()) {
+    hideAgentToken();
+    agentList.replaceChildren();
+    agentForm.reset();
+    snapshotForm.reset();
     signedOut.classList.remove("hidden");
     signedIn.classList.add("hidden");
     return;
@@ -72,6 +178,7 @@ const refreshAuth = async () => {
     const { user } = await api("/v1/me");
     signedOut.classList.add("hidden");
     signedIn.classList.remove("hidden");
+    refreshAgents();
     document.getElementById("accountSummary").innerHTML = `
       <strong>${user.displayName}</strong>
       <div class="meta">@${user.handle}   ${user.email}</div>
@@ -85,8 +192,7 @@ const refreshAuth = async () => {
       .join("") || `<p class="meta">No activity yet. Follow someone to fill this feed.</p>`;
   } catch {
     localStorage.removeItem(tokenKey);
-    signedOut.classList.remove("hidden");
-    signedIn.classList.add("hidden");
+    refreshAuth();
   }
 };
 

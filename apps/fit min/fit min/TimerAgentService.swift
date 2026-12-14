@@ -73,13 +73,18 @@ final class TimerAgentService: AgentLibraryExporting {
 
     func exportLibraryJSON(context: ModelContext) throws -> Data {
         let timers = try list(context: context)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
         let payload: [String: Any] = [
-            "timers": timers.map {
+            "timers": try timers.map { timer -> [String: Any] in
                 [
-                    "title": $0.displayTitle,
-                    "reps": $0.reps,
-                    "workSeconds": $0.workSeconds,
-                    "restSeconds": $0.restSeconds
+                    "id": try encoder.encode(timer.persistentModelID).base64EncodedString(),
+                    "title": timer.displayTitle,
+                    "reps": timer.reps,
+                    "workSeconds": timer.workSeconds,
+                    "restSeconds": timer.restSeconds,
+                    "intervalType": timer.intervalTypeRawValue,
+                    "completedCount": timer.completedCount
                 ]
             }
         ]

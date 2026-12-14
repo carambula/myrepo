@@ -106,6 +106,7 @@ final class MovieAgentService: AgentLibraryExporting {
                     "year": movie.year as Any,
                     "tmdbId": movie.tmdbId as Any,
                     "isSaved": movie.isSaved,
+                    "isOwnedDisc": movie.isOwnedDisc,
                     "isRewatched": movie.isRewatched,
                     "isListened": movie.isListened
                 ]

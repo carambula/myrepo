@@ -85,8 +85,11 @@ final class PodcastAgentService: AgentLibraryExporting {
             listeningHistory: history().map {
                 ExportListen(
                     episodeID: $0.episodeID,
+                    podcastID: $0.podcastID,
                     episodeTitle: $0.episodeTitle,
                     podcastTitle: $0.podcastTitle,
+                    duration: $0.duration,
+                    playbackPosition: $0.playbackPosition,
                     isPlayed: $0.isPlayed,
                     lastListenedAt: ISO8601DateFormatter().string(from: $0.lastListenedAt)
                 )
@@ -128,8 +131,11 @@ final class PodcastAgentService: AgentLibraryExporting {
 
     private struct ExportListen: Codable {
         let episodeID: String
+        let podcastID: String
         let episodeTitle: String
         let podcastTitle: String
+        let duration: TimeInterval
+        let playbackPosition: TimeInterval
         let isPlayed: Bool
         let lastListenedAt: String
     }

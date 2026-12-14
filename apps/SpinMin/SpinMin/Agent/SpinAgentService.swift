@@ -47,14 +47,26 @@ final class SpinAgentService {
 
     func exportLibraryJSON(context: ModelContext) throws -> Data {
         let bikes = try bikes(context: context)
-        let rides = try rides(context: context, limit: 50)
+        let rides = try context.fetch(FetchDescriptor<RideLog>(sortBy: [SortDescriptor(\.rideDate, order: .reverse)]))
+        let formatter = ISO8601DateFormatter()
         let payload: [String: Any] = [
-            "bikes": bikes.map { ["id": $0.id.uuidString, "name": $0.name] },
-            "rides": rides.map {
+            "bikes": bikes.map { bike -> [String: Any] in
                 [
-                    "id": $0.id.uuidString,
-                    "distanceKm": $0.distanceKm,
-                    "date": ISO8601DateFormatter().string(from: $0.rideDate)
+                    "id": bike.id.uuidString,
+                    "name": bike.name,
+                    "bikeType": String(describing: bike.bikeType),
+                    "tireWidthMM": bike.tireWidthMM,
+                    "bikeWeightKg": bike.bikeWeightKg as Any,
+                    "notes": bike.notes
+                ]
+            },
+            "rides": rides.map { ride -> [String: Any] in
+                [
+                    "id": ride.id.uuidString,
+                    "distanceKm": ride.distanceKm,
+                    "date": formatter.string(from: ride.rideDate),
+                    "bikeId": ride.bikeConfiguration?.id.uuidString as Any,
+                    "notes": ride.notes
                 ]
             }
         ]

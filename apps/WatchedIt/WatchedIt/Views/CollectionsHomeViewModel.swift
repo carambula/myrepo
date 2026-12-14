@@ -37,6 +37,8 @@ final class CollectionsHomeViewModel: ObservableObject {
         hasher.combine(dataSources.count)
         hasher.combine(preferredListIdentifiers)
         hasher.combine(preferredStreamingServices)
+        hasher.combine(UserDefaults.standard.bool(forKey: "letterboxd.shelves"))
+        hasher.combine(LetterboxdLibrary.shared.generation)
         hasher.combine(movies.reduce(into: 0) { partial, movie in
             partial ^= movie.id.hashValue
             partial ^= movie.lastUpdated.hashValue

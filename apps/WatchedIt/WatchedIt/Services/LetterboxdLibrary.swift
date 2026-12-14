@@ -17,7 +17,7 @@ public final class LetterboxdLibrary: ObservableObject {
     private var cloud: CKDatabase {
         CKContainer(identifier: "iCloud.com.Carambula-Projects.WatchedIt").privateCloudDatabase
     }
-    private var generation = 0
+    private(set) var generation = 0
 
     private init() {
         #if os(tvOS)
@@ -55,7 +55,7 @@ public final class LetterboxdLibrary: ObservableObject {
     public func movieID(for url: URL) -> String? {
         entries.first { entry in
             guard let source = letterboxdURL(entry.uri) else { return false }
-            return source.host == url.host && source.pathComponents == url.pathComponents
+            return source.host == url.host && source.path.split(separator: "/") == url.path.split(separator: "/")
         }?.movieID
     }
 

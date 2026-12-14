@@ -35,6 +35,8 @@ private struct CollectionsHomeContentView: View {
     @Binding var deepLinkURL: URL?
     @StateObject private var localDB = LocalDatabaseManager.shared
     @StateObject private var viewModel = CollectionsHomeViewModel()
+    @ObservedObject private var letterboxd = LetterboxdLibrary.shared
+    @AppStorage("letterboxd.shelves") private var showLetterboxd = false
     @ObservedObject private var themeManager = ThemeManager.shared
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \DataSource.name) private var allDataSources: [DataSource]
@@ -207,6 +209,8 @@ private struct CollectionsHomeContentView: View {
                 loadPodcastFeedArtworkIfNeeded()
             }
             .onChange(of: localDB.movies) { _, _ in rebuildSnapshot() }
+            .onChange(of: showLetterboxd) { rebuildSnapshot() }
+            .onChange(of: letterboxd.generation) { rebuildSnapshot() }
             .onChange(of: localDB.movieStatusVersion) { _, _ in rebuildSnapshot() }
             .onChange(of: allDataSources.count) { _, _ in
                 rebuildSnapshot()

@@ -11,6 +11,7 @@ import WatchedItCore
 final class TVAccountViewController: UITableViewController {
     private enum Section: Int, CaseIterable {
         case icloud
+        case letterboxd
         case preferences
         case catalog
         case appearance
@@ -31,6 +32,8 @@ final class TVAccountViewController: UITableViewController {
         switch Section(rawValue: section) {
         case .icloud:
             return 2
+        case .letterboxd:
+            return 3
         case .preferences:
             return 2
         case .catalog:
@@ -46,6 +49,8 @@ final class TVAccountViewController: UITableViewController {
         switch Section(rawValue: section) {
         case .icloud:
             return "iCloud"
+        case .letterboxd:
+            return "Letterboxd"
         case .preferences:
             return "Preferences"
         case .catalog:
@@ -64,6 +69,11 @@ final class TVAccountViewController: UITableViewController {
         cell.accessoryType = .disclosureIndicator
 
         switch Section(rawValue: indexPath.section) {
+        case .letterboxd:
+            let showing = UserDefaults.standard.bool(forKey: "letterboxd.shelves")
+            cell.textLabel?.text = [showing ? "Hide collections" : "Show collections",
+                                    "Restore imports from iCloud", "Remove imports from this TV"][indexPath.row]
+            cell.accessoryType = .none
         case .icloud:
             if indexPath.row == 0 {
                 cell.textLabel?.text = MinCloudSettings.iCloudBackupEnabled ? "iCloud backup is on" : "iCloud backup is off"
@@ -88,6 +98,36 @@ final class TVAccountViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         switch Section(rawValue: indexPath.section) {
+        case .letterboxd:
+            let defaults = UserDefaults.standard
+            let key = "letterboxd.shelves"
+            if indexPath.row == 0 {
+                defaults.set(!defaults.bool(forKey: key), forKey: key)
+                tableView.reloadData()
+                return
+            }
+            let restoring = indexPath.row == 1
+            let confirm = UIAlertController(
+                title: restoring ? "Replace local imports from iCloud?" : "Remove local imports?",
+                message: "This affects only this Apple TV. Your iCloud backup won’t change.",
+                preferredStyle: .alert
+            )
+            confirm.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            confirm.addAction(UIAlertAction(title: "Continue", style: .default) { [weak self] _ in
+                Task { @MainActor in
+                    do {
+                        if restoring { try await LetterboxdLibrary.shared.restore() }
+                        else { try LetterboxdLibrary.shared.removeLocal() }
+                        defaults.set(restoring, forKey: key)
+                        self?.tableView.reloadData()
+                    } catch {
+                        let alert = UIAlertController(title: "Letterboxd", message: error.localizedDescription, preferredStyle: .alert)
+                        alert.addAction(UIAlertAction(title: "OK", style: .default))
+                        self?.present(alert, animated: true)
+                    }
+                }
+            })
+            present(confirm, animated: true)
         case .icloud:
             guard indexPath.row == 1 else { return }
             Task { @MainActor in
@@ -112,7 +152,7 @@ final class TVAccountViewController: UITableViewController {
             }
         case .appearance:
             navigationController?.pushViewController(TVThemesViewController(), animated: true)
-        case .icloud, .none:
+        case .none:
             break
         }
     }

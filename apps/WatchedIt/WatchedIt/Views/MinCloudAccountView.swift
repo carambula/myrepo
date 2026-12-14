@@ -6,15 +6,21 @@ struct MinCloudAccountView: View {
     @State private var displayName = ""
     @State private var statusMessage: String?
     @State private var isWorking = false
+    @State private var confirmDisconnect = false
     @State private var iCloudBackupEnabled = MinCloudSettings.iCloudBackupEnabled
 
     var body: some View {
         List {
             Section {
+                NavigationLink("Letterboxd") { LetterboxdSettingsView() }
+            }
+            .designSystemGroupedListRow()
+
+            Section {
                 if MinCloudSettings.isSignedIn {
                     LabeledContent("Signed in as", value: MinCloudSettings.handle.map { "@\($0)" } ?? MinCloudSettings.email ?? "account")
                     Button(role: .destructive) {
-                        Task { await signOut() }
+                        Task { await prepareSignOut() }
                     } label: {
                         Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
                     }
@@ -66,6 +72,13 @@ struct MinCloudAccountView: View {
         }
         .navigationTitle("Min Cloud")
         .designSystemGroupedListStyle()
+        .confirmationDialog("Disconnect Letterboxd and sign out?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+            Button("Disconnect and sign out", role: .destructive) {
+                Task { await signOut(disconnect: true) }
+            }
+        } message: {
+            Text("Pending Letterboxd changes on this device will be discarded. Your private imports will remain.")
+        }
         .onChange(of: iCloudBackupEnabled) { _, enabled in
             MinCloudSettings.iCloudBackupEnabled = enabled
         }
@@ -99,10 +112,31 @@ struct MinCloudAccountView: View {
         }
     }
 
-    private func signOut() async {
+    private func prepareSignOut() async {
         isWorking = true
         defer { isWorking = false }
+        let client = LetterboxdPartnerClient()
+        let status: LetterboxdPartnerStatus? = try? await client.request("status")
+        if status?.connected == true { confirmDisconnect = true }
+        else { await signOut(disconnect: false, verified: status != nil) }
+    }
+
+    private func signOut(disconnect: Bool, verified: Bool = true) async {
+        isWorking = true
+        defer { isWorking = false }
+        var notice = verified ? "Signed out. Local catalog and optional iCloud backup still work." :
+            "Signed out. Couldn’t check connected accounts. If you linked Letterboxd, check access there."
+        if disconnect {
+            let model = LetterboxdPartnerModel()
+            do {
+                try await model.refresh()
+                try await model.disconnect()
+                notice = "Signed out. " + (model.notice ?? "")
+            } catch {
+                notice = "Signed out. Couldn’t confirm disconnection. Check and revoke access in Letterboxd."
+            }
+        }
         await MinCloudClient.shared.logout()
-        statusMessage = "Signed out. Local catalog and optional iCloud backup still work."
+        statusMessage = notice
     }
 }

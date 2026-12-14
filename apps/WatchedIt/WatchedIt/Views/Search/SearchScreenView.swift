@@ -749,6 +749,7 @@ private struct SearchResultsContent: View {
                             ) {
                                 onTapMovie(movie)
                             }
+                            .letterboxdQuickActions(movie: movie)
                         }
                     }
                     .padding(.horizontal, DesignSystem.Spacing.screenHorizontalPadding)

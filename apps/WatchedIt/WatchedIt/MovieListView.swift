@@ -2576,6 +2576,7 @@ struct MovieListView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(movie.title)
+        .letterboxdQuickActions(movie: movie)
     }
 
     @ViewBuilder
@@ -2615,6 +2616,7 @@ struct MovieListView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(movie.title)
+                            .letterboxdQuickActions(movie: movie)
                         }
                     }
                     .padding(.horizontal, inspirationLeadingPadding)
@@ -3009,6 +3011,7 @@ struct MovieListView: View {
         ))
         #if os(iOS)
         .listRowSeparator(.hidden)
+        .letterboxdQuickActions(movie: movie)
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             swipeActions(for: movie)
         }
@@ -4912,6 +4915,13 @@ struct AccountSheetView: View {
                     NavigationLink(destination: MinCloudAccountView()) {
                         Label(MinCloudSettings.isSignedIn ? "Account   @\(MinCloudSettings.handle ?? "signed in")" : "Sign in or create an account", systemImage: "cloud")
                             .foregroundStyle(DesignSystem.Color.textPrimary)
+                    }
+                }
+                .designSystemGroupedListRow()
+
+                Section("Letterboxd") {
+                    NavigationLink(destination: LetterboxdSettingsView()) {
+                        accountActionRowLabel("Films, imports & links", systemImage: "film")
                     }
                 }
                 .designSystemGroupedListRow()

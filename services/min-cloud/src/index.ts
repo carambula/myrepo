@@ -9,6 +9,7 @@ import { requireAdmin, requireCron } from "./auth.js";
 import { markInterruptedJobs, runNamedJob, startJobScheduler } from "./jobs.js";
 import platformRouter from "./routes/platform.js";
 import movRouter from "./routes/mov.js";
+import letterboxdRouter from "./routes/letterboxd.js";
 import podRouter from "./routes/pod.js";
 import adminRouter from "./routes/admin.js";
 import adminLocalRouter from "./routes/admin-local.js";
@@ -22,6 +23,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, "../public");
 
 app.use(cors());
+app.use("/v1/mov/letterboxd", letterboxdRouter);
 app.use(express.json({ limit: "20mb" }));
 app.use(express.static(publicDir));
 

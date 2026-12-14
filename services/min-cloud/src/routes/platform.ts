@@ -1,4 +1,4 @@
-import { Router, type Request } from "express";
+import { Router, type Request, type RequestHandler } from "express";
 import { z } from "zod";
 import {
   authenticateUser,
@@ -10,6 +10,7 @@ import {
   type AuthUser
 } from "../auth.js";
 import { query } from "../db.js";
+import { movieLibraryRequest, movieLibraryUpsert } from "../lib/mov-library.js";
 import { ensurePodcast } from "../lib/podcasts.js";
 
 const router = Router();
@@ -250,43 +251,27 @@ router.get("/me/library/mov", requireUser, async (req, res) => {
   });
 });
 
-router.put("/me/library/mov", requireUser, async (req, res) => {
+const updateMovieLibrary: RequestHandler = async (req, res) => {
   const user = getUser(req);
-  const items = Array.isArray(req.body?.items) ? req.body.items : [];
-  for (const item of items) {
-    if (!item?.movieId) {
-      continue;
-    }
-    await query(
-      `
-      INSERT INTO user_library_mov (
-        user_id, movie_id, is_watched, is_saved, is_rewatched, is_listened, is_owned_disc, rating, notes, updated_at
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
-      ON CONFLICT (user_id, movie_id) DO UPDATE SET
-        is_watched = EXCLUDED.is_watched,
-        is_saved = EXCLUDED.is_saved,
-        is_rewatched = EXCLUDED.is_rewatched,
-        is_listened = EXCLUDED.is_listened,
-        is_owned_disc = EXCLUDED.is_owned_disc,
-        rating = EXCLUDED.rating,
-        notes = EXCLUDED.notes,
-        updated_at = NOW()
-      `,
-      [
-        user.id,
-        String(item.movieId),
-        Boolean(item.isWatched),
-        Boolean(item.isSaved),
-        Boolean(item.isRewatched),
-        Boolean(item.isListened),
-        Boolean(item.isOwnedDisc),
-        item.rating ?? null,
-        item.notes ?? null
-      ]
-    );
+  const parsed = movieLibraryRequest.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid movie library update." });
+    return;
   }
-  res.json({ ok: true, count: items.length });
-});
+  let count = 0;
+  for (const item of parsed.data.items) {
+    const upsert = movieLibraryUpsert(user.id, item);
+    if (!upsert) continue;
+    await query(upsert.text, upsert.params);
+    count++;
+  }
+  res.json({ ok: true, count });
+};
+
+// Existing clients still PUT. New sparse writes must fail safely on an
+// older server where PUT replaced every column, including absent fields.
+router.put("/me/library/mov", requireUser, updateMovieLibrary);
+router.patch("/me/library/mov", requireUser, updateMovieLibrary);
 
 router.get("/me/library/pod", requireUser, async (req, res) => {
   const user = getUser(req);

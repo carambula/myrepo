@@ -32,12 +32,15 @@ enum InspirationSection: Int, CaseIterable, Hashable {
 
 enum TVMovieListSectionKind: Hashable {
     case inspiration(InspirationSection)
+    case letterboxd(String)
     case allMovies
 
     var title: String {
         switch self {
         case .inspiration(let inspiration):
             return inspiration.title
+        case .letterboxd(let name):
+            return "Letterboxd   \(name)"
         case .allMovies:
             return "All movies"
         }
@@ -60,6 +63,7 @@ final class TVMovieListViewController: UIViewController {
     private var allMovies: [Movie] = []
     private var filteredMovies: [Movie] = []
     private var inspirationMovies: [InspirationSection: [Movie]] = [:]
+    private var letterboxdMovies: [String: [Movie]] = [:]
     private var sectionOrder: [TVMovieListSectionKind] = []
     private var allMoviesSorted: [Movie] = []
     private var currentFilter: FilterOption = .all
@@ -84,6 +88,7 @@ final class TVMovieListViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: false)
+        applyFiltersAndReload()
     }
 
     private func configureSearch() {
@@ -111,7 +116,7 @@ final class TVMovieListViewController: UIViewController {
             guard let self else { return nil }
             let section = self.sectionOrder[safe: sectionIndex] ?? .allMovies
             switch section {
-            case .inspiration:
+            case .inspiration, .letterboxd:
                 return self.makeInspirationSectionLayout()
             case .allMovies:
                 return self.makeAllMoviesSectionLayout(environment: environment)
@@ -201,6 +206,13 @@ final class TVMovieListViewController: UIViewController {
     private func rebuildSectionOrder() {
         let inspirationSections = InspirationSection.allCases.filter { !(inspirationMovies[$0] ?? []).isEmpty }
         sectionOrder = inspirationSections.map { TVMovieListSectionKind.inspiration($0) }
+        letterboxdMovies.removeAll()
+        if UserDefaults.standard.bool(forKey: "letterboxd.shelves") {
+            for shelf in LetterboxdLibrary.shared.shelves(in: filteredMovies) {
+                letterboxdMovies[shelf.name] = shelf.movies
+                sectionOrder.append(.letterboxd(shelf.name))
+            }
+        }
         allMoviesSorted = filteredMovies.sorted {
             $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
         }
@@ -377,6 +389,8 @@ extension TVMovieListViewController: UICollectionViewDataSource, UICollectionVie
             switch sectionKind {
             case .inspiration(let inspiration):
                 return inspirationMovies[inspiration]?.count ?? 0
+            case .letterboxd(let name):
+                return letterboxdMovies[name]?.count ?? 0
             case .allMovies:
                 return allMoviesSorted.count
             }
@@ -398,6 +412,9 @@ extension TVMovieListViewController: UICollectionViewDataSource, UICollectionVie
         ) as! TVMovieCollectionViewCell
         let movie: Movie
         switch sectionKind {
+        case .letterboxd(let name):
+            guard let selected = letterboxdMovies[name]?[safe: indexPath.item] else { return UICollectionViewCell() }
+            movie = selected
         case .inspiration(let inspiration):
             guard let selected = inspirationMovies[inspiration]?[indexPath.item] else {
                 return UICollectionViewCell()
@@ -418,6 +435,9 @@ extension TVMovieListViewController: UICollectionViewDataSource, UICollectionVie
               let sectionKind = sectionOrder[safe: indexPath.section] else { return }
         let movie: Movie
         switch sectionKind {
+        case .letterboxd(let name):
+            guard let selected = letterboxdMovies[name]?[safe: indexPath.item] else { return }
+            movie = selected
         case .inspiration(let inspiration):
             guard let selected = inspirationMovies[inspiration]?[indexPath.item] else { return }
             movie = selected

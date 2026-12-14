@@ -117,6 +117,16 @@ final class CatalogSnapshotService {
             )
         }
 
+        if UserDefaults.standard.bool(forKey: "letterboxd.shelves") {
+            for shelf in LetterboxdLibrary.shared.shelves(in: movies) {
+                sections.append(CollectionSection(
+                    id: "letterboxd-\(shelf.name)", title: shelf.name, subtitle: "My Letterboxd",
+                    sourceIdentifier: nil, isRankedList: false, movies: Array(shelf.movies.prefix(25)),
+                    headerSearchMovieIDs: Set(shelf.movies.map(\.id))
+                ))
+            }
+        }
+
         let toComplete = uniqueMoviesPreservingOrder(
             movies
                 .filter { isToCompleteMovie($0) }

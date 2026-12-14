@@ -1336,8 +1336,12 @@ struct MovieDetailView: View {
                         ratingAndYearRow
                             .padding(.top, posterFocusMetadataTopAdjustment)
                     }
-                    
-//                    Divider()
+
+                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+                        LetterboxdMovieMenu(movie: displayMovie)
+                        LetterboxdHistoryView(movie: movie)
+                    }
+
                     // Genres
                     if !displayMovie.genres.isEmpty {
                         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {

@@ -13,9 +13,13 @@ let package = Package(
             targets: ["WatchedItCore"]
         )
     ],
+    dependencies: [
+        .package(path: "LetterboxdKit")
+    ],
     targets: [
         .target(
             name: "WatchedItCore",
+            dependencies: ["LetterboxdKit"],
             path: "WatchedIt",
             sources: [
                 "AppDataBootstrapper.swift",
@@ -33,6 +37,8 @@ let package = Package(
                 "PodcastAppPreferences.swift",
                 "MinCloudSettings.swift",
                 "RewatchablesCategories.swift",
+                "Services/LetterboxdLibrary.swift",
+                "Services/LetterboxdLinks.swift",
                 "Services/MinCloudClient.swift",
                 "Services/MinCloudCatalogSync.swift",
                 "Services/MinCloudLibrarySync.swift",

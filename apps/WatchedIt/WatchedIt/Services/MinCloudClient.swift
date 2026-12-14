@@ -187,16 +187,65 @@ struct MinCloudCatalogMeta: Decodable {
     let unmatchedCount: Int?
 }
 
-struct MinCloudMovLibraryItem: Decodable {
+/// A library row is also the wire format of a sparse update and a queued edit.
+struct MinCloudMovLibraryItem: Codable, Equatable, Sendable {
+    enum Field<Value: Equatable & Sendable>: Equatable, Sendable {
+        case omitted
+        case value(Value?) // nil is an explicit clear
+    }
+
     let movieId: String
-    let isWatched: Bool?
-    let isSaved: Bool?
-    let isRewatched: Bool?
-    let isListened: Bool?
-    let isOwnedDisc: Bool?
-    let rating: Int?
-    let notes: String?
-    let updatedAt: String?
+    var isWatched: Bool?
+    var isSaved: Bool?
+    var isRewatched: Bool?
+    var isListened: Bool?
+    var isOwnedDisc: Bool?
+    var rating: Field<Int> = .omitted
+    var notes: Field<String> = .omitted
+    var updatedAt: String?
+
+    mutating func overlay(_ patch: Self) {
+        isWatched = patch.isWatched ?? isWatched
+        isSaved = patch.isSaved ?? isSaved
+        isRewatched = patch.isRewatched ?? isRewatched
+        isListened = patch.isListened ?? isListened
+        isOwnedDisc = patch.isOwnedDisc ?? isOwnedDisc
+        if patch.rating != .omitted { rating = patch.rating }
+        if patch.notes != .omitted { notes = patch.notes }
+        updatedAt = patch.updatedAt ?? updatedAt
+    }
+}
+
+extension MinCloudMovLibraryItem {
+    private enum CodingKeys: CodingKey {
+        case movieId, isWatched, isSaved, isRewatched, isListened, isOwnedDisc, rating, notes, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        movieId = try data.decode(String.self, forKey: .movieId)
+        isWatched = try data.decodeIfPresent(Bool.self, forKey: .isWatched)
+        isSaved = try data.decodeIfPresent(Bool.self, forKey: .isSaved)
+        isRewatched = try data.decodeIfPresent(Bool.self, forKey: .isRewatched)
+        isListened = try data.decodeIfPresent(Bool.self, forKey: .isListened)
+        isOwnedDisc = try data.decodeIfPresent(Bool.self, forKey: .isOwnedDisc)
+        if data.contains(.rating) { rating = .value(try data.decodeIfPresent(Int.self, forKey: .rating)) }
+        if data.contains(.notes) { notes = .value(try data.decodeIfPresent(String.self, forKey: .notes)) }
+        updatedAt = try data.decodeIfPresent(String.self, forKey: .updatedAt)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var data = encoder.container(keyedBy: CodingKeys.self)
+        try data.encode(movieId, forKey: .movieId)
+        try data.encodeIfPresent(isWatched, forKey: .isWatched)
+        try data.encodeIfPresent(isSaved, forKey: .isSaved)
+        try data.encodeIfPresent(isRewatched, forKey: .isRewatched)
+        try data.encodeIfPresent(isListened, forKey: .isListened)
+        try data.encodeIfPresent(isOwnedDisc, forKey: .isOwnedDisc)
+        if case .value(let value) = rating { try data.encode(value, forKey: .rating) }
+        if case .value(let value) = notes { try data.encode(value, forKey: .notes) }
+        try data.encodeIfPresent(updatedAt, forKey: .updatedAt)
+    }
 }
 
 struct MinCloudPodLibraryItem: Decodable {
@@ -381,13 +430,17 @@ actor MinCloudClient {
         )
     }
 
-    func pushLibrary(items: [[String: Any]]) async throws {
-        _ = try await request(
+    func pushLibrary(items: [MinCloudMovLibraryItem], sessionToken: String) async throws {
+        guard MinCloudSettings.token == sessionToken else { throw MinCloudError.notSignedIn }
+        let data = try await request(
             path: "/v1/me/library/mov",
-            method: "PUT",
+            method: "PATCH",
             authorized: true,
-            body: ["items": items]
+            encodedBody: try JSONEncoder().encode(["items": items])
         )
+        struct Receipt: Decodable { let ok: Bool; let count: Int }
+        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+        guard receipt.ok, receipt.count == items.count else { throw MinCloudError.decoding }
     }
 
     private func postSession(path: String, body: [String: Any]) async throws -> MinCloudSessionResponse {
@@ -411,7 +464,8 @@ actor MinCloudClient {
         method: String,
         authorized: Bool,
         query: [URLQueryItem] = [],
-        body: [String: Any]? = nil
+        body: [String: Any]? = nil,
+        encodedBody: Data? = nil
     ) async throws -> Data {
         guard var components = URLComponents(url: URL(string: path, relativeTo: MinCloudSettings.baseURL) ?? MinCloudSettings.baseURL, resolvingAgainstBaseURL: true) else {
             throw MinCloudError.invalidURL
@@ -433,9 +487,9 @@ actor MinCloudClient {
             }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        if let body {
+        if let data = try encodedBody ?? body.map({ try JSONSerialization.data(withJSONObject: $0) }) {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.httpBody = data
         }
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

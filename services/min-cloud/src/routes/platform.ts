@@ -1,4 +1,4 @@
-import { Router, type Request } from "express";
+import { Router, type Request, type RequestHandler } from "express";
 import { z } from "zod";
 import {
   authenticateUser,
@@ -251,7 +251,7 @@ router.get("/me/library/mov", requireUser, async (req, res) => {
   });
 });
 
-router.put("/me/library/mov", requireUser, async (req, res) => {
+const updateMovieLibrary: RequestHandler = async (req, res) => {
   const user = getUser(req);
   const parsed = movieLibraryRequest.safeParse(req.body);
   if (!parsed.success) {
@@ -266,7 +266,12 @@ router.put("/me/library/mov", requireUser, async (req, res) => {
     count++;
   }
   res.json({ ok: true, count });
-});
+};
+
+// Existing clients still PUT. New sparse writes must fail safely on an
+// older server where PUT replaced every column, including absent fields.
+router.put("/me/library/mov", requireUser, updateMovieLibrary);
+router.patch("/me/library/mov", requireUser, updateMovieLibrary);
 
 router.get("/me/library/pod", requireUser, async (req, res) => {
   const user = getUser(req);

@@ -1,42 +1,136 @@
 import Foundation
-import SwiftData
+
+/// Only explicit local edits enter the outbox. A remote row without a matching
+/// catalog ID belongs in the inbox, never in the outbox.
+struct MovLibraryJournal {
+    typealias Item = MinCloudMovLibraryItem
+    typealias Rows = [String: Item]
+    let defaults: UserDefaults
+    let scope: String
+
+    private func read(_ key: String) -> Rows {
+        guard let data = defaults.data(forKey: key) else { return [:] }
+        return (try? JSONDecoder().decode(Rows.self, from: data)) ?? [:]
+    }
+
+    private func write(_ rows: Rows, key: String) {
+        if rows.isEmpty {
+            defaults.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder().encode(rows) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    var pending: Rows {
+        get { read(scope + ".pending") }
+        nonmutating set { write(newValue, key: scope + ".pending") }
+    }
+
+    var unmatched: Rows {
+        get { read(scope + ".unmatched") }
+        nonmutating set { write(newValue, key: scope + ".unmatched") }
+    }
+
+    func enqueue(_ edits: [Item]) {
+        var rows = pending
+        for edit in edits {
+            rows[edit.movieId, default: Item(movieId: edit.movieId)].overlay(edit)
+        }
+        pending = rows
+    }
+
+    // A different field may have been edited while this request was in flight.
+    func acknowledge(_ sent: [Item]) {
+        var rows = pending
+        for patch in sent {
+            guard var edit = rows[patch.movieId] else { continue }
+            if edit.isWatched == patch.isWatched { edit.isWatched = nil }
+            if edit.isSaved == patch.isSaved { edit.isSaved = nil }
+            if edit.isRewatched == patch.isRewatched { edit.isRewatched = nil }
+            if edit.isListened == patch.isListened { edit.isListened = nil }
+            if edit.isOwnedDisc == patch.isOwnedDisc { edit.isOwnedDisc = nil }
+            if edit.rating == patch.rating { edit.rating = .omitted }
+            if edit.notes == patch.notes { edit.notes = .omitted }
+            rows[patch.movieId] = edit == Item(movieId: patch.movieId) ? nil : edit
+        }
+        pending = rows
+    }
+}
 
 @MainActor
 final class MinCloudLibrarySync {
     static let shared = MinCloudLibrarySync()
     private init() {}
 
+    private var worker: Task<Void, Never>?
+    private var needsPull = false
+    private var needsPush = false
+
+    private var local: MovLibraryJournal {
+        MovLibraryJournal(defaults: .standard, scope: "mincloud.mov.v1.local")
+    }
+
+    var journal: MovLibraryJournal {
+        guard MinCloudSettings.isSignedIn, let email = MinCloudSettings.email else { return local }
+        let scope = "mincloud.mov.v1.\(MinCloudSettings.baseURL.absoluteString).\(email.lowercased())"
+        let store = MovLibraryJournal(defaults: .standard, scope: scope)
+        let signedOutEdits = local.pending
+        if !signedOutEdits.isEmpty {
+            store.enqueue(Array(signedOutEdits.values))
+            local.pending = [:]
+        }
+        return store
+    }
+
     func syncOnSignIn() async {
         guard MinCloudSettings.isSignedIn else { return }
         await MinCloudClient.shared.registerDevice()
-        await pullAndMerge()
-        await pushCurrentLibrary()
+        await schedule(pull: true).value
     }
 
-    func pullAndMerge() async {
+    func pushMovie(_ edit: MinCloudMovLibraryItem) {
+        journal.enqueue([edit])
         guard MinCloudSettings.isSignedIn else { return }
-        guard let items = try? await MinCloudClient.shared.fetchMovieLibrary() else { return }
-        LocalDatabaseManager.shared.applyMinCloudLibrary(items)
+        _ = schedule(pull: false)
     }
 
-    func pushCurrentLibrary() async {
-        guard MinCloudSettings.isSignedIn else { return }
-        let items = LocalDatabaseManager.shared.minCloudLibraryPayload()
-        guard !items.isEmpty else { return }
-        try? await MinCloudClient.shared.pushLibrary(items: items)
+    // Serialize pulls and writes; only a user action or sign-in schedules another
+    // pass. A failed request leaves the patch durable, without a busy retry loop.
+    private func schedule(pull: Bool) -> Task<Void, Never> {
+        if pull { needsPull = true }
+        needsPush = true
+        if let worker { return worker }
+        let task = Task {
+            while needsPush {
+                let pull = needsPull
+                needsPull = false
+                needsPush = false
+                try? await sync(pull: pull)
+            }
+            worker = nil
+        }
+        worker = task
+        return task
     }
 
-    func pushMovie(movieId: String, isSaved: Bool, isRewatched: Bool, isListened: Bool, isWatched: Bool, isOwnedDisc: Bool) {
-        guard MinCloudSettings.isSignedIn else { return }
-        Task {
-            try? await MinCloudClient.shared.pushLibrary(items: [[
-                "movieId": movieId,
-                "isSaved": isSaved,
-                "isRewatched": isRewatched,
-                "isListened": isListened,
-                "isWatched": isWatched,
-                "isOwnedDisc": isOwnedDisc
-            ]])
+    private func sync(pull: Bool) async throws {
+        guard let token = MinCloudSettings.token, !token.isEmpty else { return }
+        let store = journal
+        var outgoing: MovLibraryJournal.Rows = [:]
+        if pull {
+            let remote = try await MinCloudClient.shared.fetchMovieLibrary()
+            guard MinCloudSettings.token == token else { return }
+            let database = LocalDatabaseManager.shared
+            outgoing = try database.applyMinCloudLibrary(remote, journal: store)
+        }
+        for (id, patch) in store.pending {
+            outgoing[id, default: .init(movieId: id)].overlay(patch)
+        }
+        let items = Array(outgoing.values)
+        for start in stride(from: 0, to: items.count, by: 100) {
+            let batch = Array(items[start..<min(start + 100, items.count)])
+            try await MinCloudClient.shared.pushLibrary(items: batch, sessionToken: token)
+            store.acknowledge(batch)
         }
     }
 }

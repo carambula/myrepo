@@ -99,7 +99,9 @@ public class LocalDatabaseManager: ObservableObject {
     private let pendingPodcastEpisodesDefaultsKey = "pending_podcast_episode_intake_v1"
     private let lastPodcastEpisodeCheckDefaultsKey = "last_podcast_episode_check_at_v1"
     
-    private init() {}
+    init(modelContext: ModelContext? = nil) {
+        self.modelContext = modelContext
+    }
 
     private var isPerfLoggingEnabled: Bool {
         #if DEBUG
@@ -261,6 +263,7 @@ public class LocalDatabaseManager: ObservableObject {
             // Fetch movies - this might be slow with 3k+ items
             // Fetch directly - modelContext.fetch() must be called on MainActor
             let movieDataList = try modelContext.fetch(descriptor)
+            try reconcileMinCloudLibrary(in: movieDataList, context: modelContext, journal: MinCloudLibrarySync.shared.journal)
             logPerf("fetch MovieData (\(movieDataList.count) rows)", start: fetchStart, thresholdMs: 20)
 
             // Skip auto-cleaning titles on startup to avoid blocking the UI.
@@ -341,6 +344,7 @@ public class LocalDatabaseManager: ObservableObject {
         
         do {
             let movieDataList = try context.fetch(descriptor)
+            try reconcileMinCloudLibrary(in: movieDataList, context: context, journal: MinCloudLibrarySync.shared.journal)
             movies = movieDataList.compactMap { $0.toMovieIfValid() }
         } catch {
             print("❌ Error refreshing movies: \(error)")
@@ -1261,8 +1265,10 @@ public class LocalDatabaseManager: ObservableObject {
         let oldStateDescriptor = FetchDescriptor<MovieState>()
         if let oldStates = try? modelContext.fetch(oldStateDescriptor) {
             for state in oldStates where (state.isSaved || state.isRewatched || state.isListened || state.isOwnedDisc) {
-                guard let movieId = state.movie?.id else { continue }
-                payloads.append(makePayload(for: movieId, state: state))
+                // A legacy duplicate lacks watched, rating and notes. Never let it
+                // replace the modern record (including an intentional clear).
+                guard let movie = state.movie, movie.userData == nil else { continue }
+                payloads.append(makePayload(for: movie.id, state: state))
             }
         }
         
@@ -1841,14 +1847,7 @@ public class LocalDatabaseManager: ObservableObject {
             
             // Sync user data separately to CloudKit (if enabled)
             syncUserMovieDataToCloudKit(movieId: movie.id, userData: userData)
-            MinCloudLibrarySync.shared.pushMovie(
-                movieId: movie.id,
-                isSaved: userData.isSaved,
-                isRewatched: userData.isRewatched,
-                isListened: userData.isListened,
-                isWatched: userData.isWatched,
-                isOwnedDisc: userData.isOwnedDisc
-            )
+            MinCloudLibrarySync.shared.pushMovie(.init(movieId: movie.id, isRewatched: isRewatched))
         }
     }
     
@@ -1895,14 +1894,7 @@ public class LocalDatabaseManager: ObservableObject {
             
             // Sync user data separately to CloudKit (if enabled)
             syncUserMovieDataToCloudKit(movieId: movie.id, userData: userData)
-            MinCloudLibrarySync.shared.pushMovie(
-                movieId: movie.id,
-                isSaved: userData.isSaved,
-                isRewatched: userData.isRewatched,
-                isListened: userData.isListened,
-                isWatched: userData.isWatched,
-                isOwnedDisc: userData.isOwnedDisc
-            )
+            MinCloudLibrarySync.shared.pushMovie(.init(movieId: movie.id, isListened: isListened))
         }
     }
     
@@ -1949,14 +1941,7 @@ public class LocalDatabaseManager: ObservableObject {
             
             // Sync user data separately to CloudKit (if enabled)
             syncUserMovieDataToCloudKit(movieId: movie.id, userData: userData)
-            MinCloudLibrarySync.shared.pushMovie(
-                movieId: movie.id,
-                isSaved: userData.isSaved,
-                isRewatched: userData.isRewatched,
-                isListened: userData.isListened,
-                isWatched: userData.isWatched,
-                isOwnedDisc: userData.isOwnedDisc
-            )
+            MinCloudLibrarySync.shared.pushMovie(.init(movieId: movie.id, isSaved: isSaved))
         }
     }
 
@@ -1995,60 +1980,143 @@ public class LocalDatabaseManager: ObservableObject {
             try? modelContext.save()
             updateMovieInCache(movie.id)
             syncUserMovieDataToCloudKit(movieId: movie.id, userData: userData)
-            MinCloudLibrarySync.shared.pushMovie(
-                movieId: movie.id,
-                isSaved: userData.isSaved,
-                isRewatched: userData.isRewatched,
-                isListened: userData.isListened,
-                isWatched: userData.isWatched,
-                isOwnedDisc: userData.isOwnedDisc
-            )
+            MinCloudLibrarySync.shared.pushMovie(.init(movieId: movie.id, isOwnedDisc: isOwnedDisc))
         }
     }
 
-    func applyMinCloudLibrary(_ items: [MinCloudMovLibraryItem]) {
-        guard let modelContext else { return }
+    public func letterboxdExportState() -> [String: (watched: Bool, rating: Int?)] {
+        guard let rows = try? modelContext?.fetch(FetchDescriptor<UserMovieData>()) else { return [:] }
+        var result: [String: (watched: Bool, rating: Int?)] = [:]
+        for row in rows where row.isWatched || row.userRating != nil {
+            guard let movieID = row.movie?.id else { continue }
+            result[movieID] = (row.isWatched, row.userRating)
+        }
+        return result
+    }
+
+    /// Explicit user-confirmed copy only. A rewatch, saved title or disc is not a viewing.
+    public func applyLetterboxdState(movieID: String, watched: Bool, rating: Int?) {
+        guard let modelContext, rating.map({ (1...10).contains($0) }) ?? true else { return }
+        let descriptor = FetchDescriptor<MovieData>(predicate: #Predicate { $0.id == movieID })
+        guard let movie = try? modelContext.fetch(descriptor).first else { return }
+        guard (movie.userData?.isWatched ?? false) != watched || movie.userData?.userRating != rating else { return }
+        let row = getOrCreateUserMovieData(for: movie, modelContext: modelContext)
+        row.isWatched = watched
+        row.userRating = rating
+        row.lastUpdated = Date()
+        do {
+            try modelContext.save()
+        } catch {
+            print("Failed to save movie status: \(error.localizedDescription)")
+            return
+        }
+        updateMovieInCache(movieID)
+        syncUserMovieDataToCloudKit(movieId: movieID, userData: row)
+        MinCloudLibrarySync.shared.pushMovie(.init(movieId: movieID, isWatched: watched, rating: .value(rating)))
+    }
+
+    /// Pulls are not edits. Only seed IDs absent from a successful GET; local
+    /// edits (including explicit false/null) are overlaid by the outbox.
+    func applyMinCloudLibrary(
+        _ items: [MinCloudMovLibraryItem], journal: MovLibraryJournal
+    ) throws -> MovLibraryJournal.Rows {
+        var incoming = journal.unmatched
         for item in items {
-            let movieId = item.movieId
-            let descriptor = FetchDescriptor<MovieData>(
-                predicate: #Predicate<MovieData> { $0.id == movieId }
-            )
-            guard let movieData = try? modelContext.fetch(descriptor).first else { continue }
-            let userData = getOrCreateUserMovieData(for: movieData, modelContext: modelContext)
-            userData.isSaved = userData.isSaved || (item.isSaved ?? false)
-            userData.isRewatched = userData.isRewatched || (item.isRewatched ?? false)
-            userData.isListened = userData.isListened || (item.isListened ?? false)
-            userData.isWatched = userData.isWatched || (item.isWatched ?? false)
-            userData.isOwnedDisc = userData.isOwnedDisc || (item.isOwnedDisc ?? false)
-            if let rating = item.rating { userData.userRating = rating }
-            if let notes = item.notes { userData.userNotes = notes }
-            userData.lastUpdated = Date()
-            updateMovieInCache(movieId)
+            incoming[item.movieId, default: .init(movieId: item.movieId)].overlay(item)
         }
-        try? modelContext.save()
-        refreshMovies()
+        guard let modelContext else {
+            journal.unmatched = incoming
+            return [:]
+        }
+        let movies = try modelContext.fetch(FetchDescriptor<MovieData>(sortBy: [SortDescriptor(\.title)]))
+        if try reconcileMinCloudLibrary(in: movies, context: modelContext, journal: journal, incoming: incoming) {
+            self.movies = movies.compactMap { $0.toMovieIfValid() }
+        }
+
+        var seeds: MovLibraryJournal.Rows = [:]
+        for movie in movies where incoming[movie.id] == nil {
+            guard movie.userData != nil || movie.states?.first != nil else { continue }
+            // A legacy local record has no field-level edit history. Never
+            // interpret its defaults as intentional removals.
+            var item = libraryState(for: movie)
+            if item.isSaved == false { item.isSaved = nil }
+            if item.isWatched == false { item.isWatched = nil }
+            if item.isRewatched == false { item.isRewatched = nil }
+            if item.isListened == false { item.isListened = nil }
+            if item.isOwnedDisc == false { item.isOwnedDisc = nil }
+            if item.rating == .value(nil) { item.rating = .omitted }
+            if item.notes == .value(nil) { item.notes = .omitted }
+            guard item != .init(movieId: movie.id) else { continue }
+            seeds[movie.id] = item
+        }
+        return seeds
     }
 
-    func minCloudLibraryPayload() -> [[String: Any]] {
-        guard let modelContext else { return [] }
-        let rows = (try? modelContext.fetch(FetchDescriptor<UserMovieData>())) ?? []
-        return rows.compactMap { userData -> [String: Any]? in
-            guard let movieId = userData.movie?.id else { return nil }
-            guard userData.isSaved || userData.isRewatched || userData.isListened || userData.isWatched || userData.isOwnedDisc else {
-                return nil
+    private func libraryState(for movie: MovieData) -> MinCloudMovLibraryItem {
+        let row = movie.userData
+        let legacy = movie.states?.first
+        return MinCloudMovLibraryItem(
+            movieId: movie.id,
+            isWatched: row?.isWatched ?? false,
+            isSaved: row?.isSaved ?? legacy?.isSaved ?? false,
+            isRewatched: row?.isRewatched ?? legacy?.isRewatched ?? false,
+            isListened: row?.isListened ?? legacy?.isListened ?? false,
+            isOwnedDisc: row?.isOwnedDisc ?? legacy?.isOwnedDisc ?? false,
+            rating: .value(row?.userRating),
+            notes: .value(row?.userNotes)
+        )
+    }
+
+    /// Replay locally on catalog load/refresh, including offline. Never invent
+    /// catalog records or feed an incoming change back into either sync service.
+    @discardableResult
+    private func reconcileMinCloudLibrary(
+        in movies: [MovieData], context: ModelContext, journal: MovLibraryJournal,
+        incoming: MovLibraryJournal.Rows? = nil
+    ) throws -> Bool {
+        var waiting = incoming ?? journal.unmatched
+        guard !waiting.isEmpty else { return false }
+        let pending = journal.pending
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let whole = ISO8601DateFormatter()
+        var changed = false
+        for movie in movies {
+            guard var patch = waiting.removeValue(forKey: movie.id) else { continue }
+            let remoteDate = patch.updatedAt.flatMap { fractional.date(from: $0) ?? whole.date(from: $0) }
+            patch.updatedAt = nil
+            let current = libraryState(for: movie)
+            var merged = current
+            merged.overlay(patch)
+            if let edit = pending[movie.id] { merged.overlay(edit) }
+            guard merged != current else { continue }
+
+            let row = getOrCreateUserMovieData(for: movie, modelContext: context)
+            row.isWatched = merged.isWatched ?? row.isWatched
+            row.isSaved = merged.isSaved ?? row.isSaved
+            row.isRewatched = merged.isRewatched ?? row.isRewatched
+            row.isListened = merged.isListened ?? row.isListened
+            row.isOwnedDisc = merged.isOwnedDisc ?? row.isOwnedDisc
+            if case .value(let rating) = merged.rating { row.userRating = rating }
+            if case .value(let notes) = merged.notes { row.userNotes = notes }
+            if let remoteDate {
+                row.lastUpdated = pending[movie.id] == nil ? remoteDate : max(remoteDate, row.lastUpdated)
             }
-            var item: [String: Any] = [
-                "movieId": movieId,
-                "isSaved": userData.isSaved,
-                "isRewatched": userData.isRewatched,
-                "isListened": userData.isListened,
-                "isWatched": userData.isWatched,
-                "isOwnedDisc": userData.isOwnedDisc
-            ]
-            if let rating = userData.userRating { item["rating"] = rating }
-            if let notes = userData.userNotes { item["notes"] = notes }
-            return item
+            if let legacy = movie.states?.first {
+                legacy.isSaved = row.isSaved
+                legacy.isRewatched = row.isRewatched
+                legacy.isListened = row.isListened
+                legacy.isOwnedDisc = row.isOwnedDisc
+                legacy.lastUpdated = row.lastUpdated
+            }
+            changed = true
         }
+        if changed {
+            try context.save()
+            movieStatusVersion += 1
+        }
+        journal.unmatched = waiting
+        return changed
     }
     
     func saveMovies(_ movies: [Movie]) throws {

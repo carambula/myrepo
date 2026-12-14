@@ -6,31 +6,38 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import express from "express";
+import pg from "pg";
 import { remoteClient, runAction } from "../public/min-agent.mjs";
 
 const database = process.env.MIN_AGENT_TEST_DATABASE_URL;
 test("standalone CLI against the agent router and PostgreSQL", { skip: !database }, async t => {
-  process.env.DATABASE_URL = database;
+  const schema = `agent_${randomUUID().replaceAll("-", "")}`;
+  const admin = new pg.Client({ connectionString: database });
+  await admin.connect();
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const url = new URL(database!);
+  url.searchParams.set("options", `-csearch_path=${schema}`);
+  process.env.DATABASE_URL = url.href;
   const { query, closePool } = await import("../src/db.js");
+  t.after(async () => {
+    await closePool();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  });
+  assert.equal((await query("SELECT current_schema()")).rows[0].current_schema, schema);
+  const { runMigrations, defaultMigrationsDir } = await import("../src/migrate.js");
+  await runMigrations(defaultMigrationsDir());
   const { createSession, createUser } = await import("../src/auth.js");
   const { default: router } = await import("../src/routes/agent.js");
   const server = express().use(express.json()).use(router).listen(0, "127.0.0.1");
-  const users: string[] = [];
   const catalogId = randomUUID();
-  t.after(async () => {
-    server.close();
-    await query("DELETE FROM agent_audit WHERE connection_id IN (SELECT id FROM agent_connections WHERE user_id = ANY($1))", [users]);
-    await query("DELETE FROM users WHERE id = ANY($1)", [users]);
-    await query("DELETE FROM mov_movies WHERE id = $1", [catalogId]);
-    await closePool();
-  });
+  t.after(() => { server.close(); });
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const base = `http://127.0.0.1:${address.port}`;
   async function account() {
     const user = await createUser({ email: `${randomUUID()}@example.invalid`, password: randomUUID() });
-    users.push(user.id);
     return (await createSession(user.id)).token;
   }
   const owner = await account();

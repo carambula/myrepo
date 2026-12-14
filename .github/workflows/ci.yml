@@ -7,6 +7,31 @@ on:
       - master
 
 jobs:
+  agent-cli:
+    name: Min app agent parity
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm test --workspace=@min-apps/agent-kit
+      - run: npm ci --prefix services/min-cloud
+      - run: npm run build --prefix services/min-cloud
+      - name: Test scoped CLI against Min Cloud
+        working-directory: services/min-cloud
+        run: node --import tsx --test test/agent*.test.ts
+        env:
+          MIN_AGENT_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+
   spinmin:
     name: SpinMin build and test
     runs-on: macos-15

@@ -21,11 +21,11 @@ public struct AgentSettingsLink: View {
     public init(
         app: AgentAppID,
         exporter: AgentLibraryExporting? = nil,
-        session: any AgentCloudSessionProviding = AgentCloudUserDefaultsSession.shared
+        session: (any AgentCloudSessionProviding)? = nil
     ) {
         self.app = app
         self.exporter = exporter
-        self.session = session
+        self.session = session ?? AgentCloudUserDefaultsSession.shared
     }
 
     public var body: some View {
@@ -60,13 +60,14 @@ public struct AgentSettingsView: View {
     public init(
         app: AgentAppID,
         exporter: AgentLibraryExporting? = nil,
-        session: any AgentCloudSessionProviding = AgentCloudUserDefaultsSession.shared,
+        session: (any AgentCloudSessionProviding)? = nil,
         cloudClient: AgentCloudConnectionClient? = nil
     ) {
+        let resolvedSession = session ?? AgentCloudUserDefaultsSession.shared
         self.app = app
         self.exporter = exporter
-        self.session = session
-        self.cloudClient = cloudClient ?? AgentCloudConnectionClient(session: session)
+        self.session = resolvedSession
+        self.cloudClient = cloudClient ?? AgentCloudConnectionClient(session: resolvedSession)
     }
 
     public var body: some View {

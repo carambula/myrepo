@@ -95,11 +95,13 @@ public final class AgentCloudConnectionClient {
     public let http: any AgentCloudHTTPPerforming
 
     public init(
-        session: any AgentCloudSessionProviding = AgentCloudUserDefaultsSession.shared,
-        http: any AgentCloudHTTPPerforming = AgentCloudURLSessionTransport.shared
+        session: (any AgentCloudSessionProviding)? = nil,
+        http: (any AgentCloudHTTPPerforming)? = nil
     ) {
-        self.session = session
-        self.http = http
+        // Resolve defaults in the initializer body — default-argument expressions
+        // are nonisolated and cannot touch `@MainActor` `.shared` properties.
+        self.session = session ?? AgentCloudUserDefaultsSession.shared
+        self.http = http ?? AgentCloudURLSessionTransport.shared
     }
 
     public func create(name: String, apps: [AgentAppID], write: Bool) async throws -> AgentCloudCreatedConnection {
@@ -131,7 +133,7 @@ public final class AgentCloudConnectionClient {
     }
 
     /// MCP snippet that points agents at Min Cloud (requires `MIN_AGENT_URL`).
-    public static func mcpConfig(token: String, baseURL: URL) -> String {
+    nonisolated public static func mcpConfig(token: String, baseURL: URL) -> String {
         let origin = normalizedOrigin(baseURL)
         let config: [String: Any] = [
             "mcpServers": [
@@ -150,7 +152,7 @@ public final class AgentCloudConnectionClient {
     }
 
     /// Standalone CLI copy text (download `/min-agent.mjs` from Account).
-    public static func cliSetupText(token: String, baseURL: URL) -> String {
+    nonisolated public static func cliSetupText(token: String, baseURL: URL) -> String {
         let origin = normalizedOrigin(baseURL)
         return """
         Download min-agent.mjs from Min Cloud Account, then:
@@ -199,7 +201,7 @@ public final class AgentCloudConnectionClient {
         return decoder
     }
 
-    private static func normalizedOrigin(_ baseURL: URL) -> String {
+    nonisolated private static func normalizedOrigin(_ baseURL: URL) -> String {
         baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 

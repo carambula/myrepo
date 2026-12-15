@@ -85,15 +85,15 @@ export function parseBearer(header) {
   return match ? match[1].trim() : null;
 }
 
-export function mcpConfigSnippet({ token, command = 'npx', args = ['@min-apps/agent-kit', 'mcp'] } = {}) {
+export function mcpConfigSnippet({ token, command = 'npx', args = ['@min-apps/agent-kit', 'mcp'], url } = {}) {
+  const env = { MIN_AGENT_TOKEN: token };
+  if (url) env.MIN_AGENT_URL = url;
   return {
     mcpServers: {
       'min-apps': {
         command,
         args,
-        env: {
-          MIN_AGENT_TOKEN: token,
-        },
+        env,
       },
     },
   };

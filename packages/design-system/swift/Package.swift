@@ -22,6 +22,11 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("CoreMotion", .when(platforms: [.iOS]))
             ]
+        ),
+        .testTarget(
+            name: "MinAppKitTests",
+            dependencies: ["MinAppKit"],
+            path: "Tests/MinAppKitTests"
         )
     ]
 )

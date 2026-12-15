@@ -18,9 +18,10 @@ import Foundation
 /// - `sheetHeroSource` / `sheetHeroDestination` / `sheetFromHero` / `sheetHeroOverlayContainer`: system zoom (App Store-style) from a key image into a sheet
 ///
 /// ## Agent kit
-/// - `AgentConnectionStore`: hashed tokens and per-app read/write scopes
+/// - `AgentCloudConnectionClient`: create/list/revoke Min Cloud agent tokens via the user session
+/// - `AgentConnectionStore`: on-device hashed tokens (App Intents only)
 /// - `AgentJournal`: 7-day undo records and a redacted audit log
-/// - `AgentSettingsView`: Account-sheet UI for connecting and revoking agents
+/// - `AgentSettingsView`: Account-sheet UI for cloud-first agent connections
 /// - `MinSheetIconButton`: Icon-only close/done/add/send toolbar chrome for account and menu sheets
 public enum MinAppKit {
     /// Current version of MinAppKit

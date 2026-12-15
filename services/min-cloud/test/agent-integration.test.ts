@@ -61,6 +61,13 @@ test("standalone CLI against the agent router and PostgreSQL", { skip: !database
   const read = remoteClient(base, reader.token);
   const otherClient = remoteClient(base, otherAgent.token);
   const run = (...argv: string[]) => runAction(client, argv);
+  // Guard: a connection created via POST /v1/agent/connections must authenticate.
+  const { listToolsForToken } = await import("../src/lib/agent.js");
+  const tools = await listToolsForToken(writer.token);
+  assert.equal(tools.ok, true);
+  assert.ok(tools.tools.some((tool: { name: string }) => tool.name === "whoami"));
+  const whoami = await client.call("whoami", {});
+  assert.ok(Array.isArray(whoami.scopes) && whoami.scopes.includes("mov.write"));
   const { stdout } = await promisify(execFile)(process.execPath, [
     fileURLToPath(new URL("../public/min-agent.mjs", import.meta.url)), "catalog", "mov"
   ], { env: { MIN_AGENT_TOKEN: reader.token, MIN_AGENT_URL: base } });

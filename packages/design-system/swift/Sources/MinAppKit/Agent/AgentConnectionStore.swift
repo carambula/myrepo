@@ -80,7 +80,12 @@ public final class AgentConnectionStore: @unchecked Sendable {
         }
     }
 
-    public func mcpConfig(token: String) -> String {
+    /// On-device / local-store MCP snippet. Prefer `AgentCloudConnectionClient.mcpConfig`
+    /// for Min Cloud tokens so `MIN_AGENT_URL` is set.
+    public func mcpConfig(token: String, baseURL: URL? = nil) -> String {
+        if let baseURL {
+            return AgentCloudConnectionClient.mcpConfig(token: token, baseURL: baseURL)
+        }
         let config: [String: Any] = [
             "mcpServers": [
                 "min-apps": [

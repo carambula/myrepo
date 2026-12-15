@@ -112,18 +112,7 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    NavigationLink {
-                        AgentSettingsView(app: .spin, exporter: SpinAgentExportAdapter(context: modelContext))
-                    } label: {
-                        HStack {
-                            Image(systemName: "cpu")
-                                .foregroundAccent()
-                            Text("Agents")
-                            Spacer()
-                            Text("Read and write")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    AgentSettingsLink(app: .spin, exporter: SpinAgentExportAdapter(context: modelContext))
                 } header: {
                     Text("Connections")
                 } footer: {

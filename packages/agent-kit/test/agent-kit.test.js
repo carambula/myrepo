@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { createConnection, findConnectionByToken, hashToken } from '../src/auth.js';
+import { createConnection, findConnectionByToken, hashToken, mcpConfigSnippet } from '../src/auth.js';
 import { AgentGateway } from '../src/gateway.js';
 import { createAgentHttpServer } from '../src/http.js';
 import { createMcpServer } from '../src/mcp.js';
@@ -23,6 +23,16 @@ function tempStore(library = emptyLibrary()) {
   store.persist();
   return { store, token, connection, dir, gateway: new AgentGateway(store) };
 }
+
+test('MCP snippet can target Min Cloud with MIN_AGENT_URL', () => {
+  const snippet = mcpConfigSnippet({
+    token: 'minagt_demo',
+    url: 'https://min-cloud-production.up.railway.app',
+  });
+  assert.equal(snippet.mcpServers['min-apps'].env.MIN_AGENT_TOKEN, 'minagt_demo');
+  assert.equal(snippet.mcpServers['min-apps'].env.MIN_AGENT_URL, 'https://min-cloud-production.up.railway.app');
+  assert.equal(mcpConfigSnippet({ token: 'minagt_demo' }).mcpServers['min-apps'].env.MIN_AGENT_URL, undefined);
+});
 
 test('tokens are hashed and never stored in the clear', () => {
   const { connection, token } = createConnection({ name: 'Hash check' });

@@ -16,15 +16,21 @@ public protocol AgentLibraryExporting: AnyObject {
 public struct AgentSettingsLink: View {
     public let app: AgentAppID
     public var exporter: AgentLibraryExporting?
+    public var session: any AgentCloudSessionProviding
 
-    public init(app: AgentAppID, exporter: AgentLibraryExporting? = nil) {
+    public init(
+        app: AgentAppID,
+        exporter: AgentLibraryExporting? = nil,
+        session: any AgentCloudSessionProviding = AgentCloudUserDefaultsSession.shared
+    ) {
         self.app = app
         self.exporter = exporter
+        self.session = session
     }
 
     public var body: some View {
         NavigationLink {
-            AgentSettingsView(app: app, exporter: exporter)
+            AgentSettingsView(app: app, exporter: exporter, session: session)
         } label: {
             Label("Connected agents", systemImage: "cpu")
         }
@@ -34,72 +40,81 @@ public struct AgentSettingsLink: View {
 public struct AgentSettingsView: View {
     public let app: AgentAppID
     public var exporter: AgentLibraryExporting?
+    public var session: any AgentCloudSessionProviding
+    public var cloudClient: AgentCloudConnectionClient
 
-    @State private var connections: [AgentConnection] = []
+    @State private var cloudConnections: [AgentCloudConnection] = []
+    @State private var onDeviceConnections: [AgentConnection] = []
     @State private var issuedToken: String?
+    @State private var issuedIsCloud = false
     @State private var issuedName = "My agent"
     @State private var allowWrite = true
     @State private var errorMessage: String?
     @State private var copied = false
+    @State private var copiedSetup = false
     @State private var exportMessage: String?
     @State private var undoMessage: String?
+    @State private var isCreating = false
+    @State private var isLoadingCloud = false
 
-    public init(app: AgentAppID, exporter: AgentLibraryExporting? = nil) {
+    public init(
+        app: AgentAppID,
+        exporter: AgentLibraryExporting? = nil,
+        session: any AgentCloudSessionProviding = AgentCloudUserDefaultsSession.shared,
+        cloudClient: AgentCloudConnectionClient? = nil
+    ) {
         self.app = app
         self.exporter = exporter
+        self.session = session
+        self.cloudClient = cloudClient ?? AgentCloudConnectionClient(session: session)
     }
 
     public var body: some View {
         List {
             // Use Section(header:footer:) { } — never Section("Title") { } footer:.
-            // The titled + footer overload is missing on some MinAppKit platforms
-            // (watchOS / older macOS SDKs) and the string is parsed as `content:`.
             Section(header: Text("CLI access")) {
-                Link("Manage agents in Min Cloud", destination: URL(string: "https://min-cloud-production.up.railway.app/#account")!)
-                Text(app == .mov || app == .pod
-                     ? "Create a Min Cloud token for your agent to use the CLI with your cloud library."
-                     : "Copy your library JSON below and import it in Min Cloud for CLI access. Changes to that snapshot do not sync back to this device.")
+                Link("Open Min Cloud Account", destination: session.accountURL)
+                Text(cliAccessCopy)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
-            Section(
-                header: Text("New on-device connection"),
-                footer: Text(allowWrite
-                     ? "Read and write. Every write creates an undo record."
-                     : "Read only. The agent can look up your library but cannot change it.")
-            ) {
-                TextField("Agent name", text: $issuedName)
-                Toggle("Allow writes", isOn: $allowWrite)
-                Button("Create connection") {
-                    createConnection()
-                }
-            }
+            cloudCreateSection
 
             if let issuedToken {
-                Section(
-                    header: Text("Copy this token now"),
-                    footer: Text("The token is stored as a hash and cannot be shown again. Revoke it any time.")
-                ) {
-                    Text(issuedToken)
-                        .font(.footnote.monospaced())
-                        #if os(iOS) || os(macOS) || os(tvOS)
-                        .textSelection(.enabled)
-                        #endif
-                    Button(copied ? "Copied" : "Copy on-device token") {
-                        copyToPasteboard(issuedToken)
-                        copied = true
+                issuedTokenSection(issuedToken)
+            }
+
+            Section(header: Text("Min Cloud connections")) {
+                if !session.isSignedIn {
+                    Text("Sign in to see cloud connections.")
+                        .foregroundStyle(.secondary)
+                } else if isLoadingCloud && cloudConnections.isEmpty {
+                    ProgressView()
+                } else if cloudConnections.isEmpty {
+                    Text("No cloud agents yet.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(cloudConnections) { connection in
+                        cloudConnectionRow(connection)
                     }
                 }
             }
 
-            Section(header: Text("Connections")) {
-                if connections.isEmpty {
-                    Text("No agents connected yet.")
-                        .foregroundStyle(.secondary)
+            Section(
+                header: Text("On-device only (App Intents)"),
+                footer: Text("These tokens stay on this device. They cannot talk to Min Cloud or the downloadable CLI.")
+            ) {
+                Button("Create on-device connection") {
+                    createOnDeviceConnection()
                 }
-                ForEach(connections) { connection in
-                    connectionRow(connection)
+                if onDeviceConnections.isEmpty {
+                    Text("None.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(onDeviceConnections) { connection in
+                        onDeviceConnectionRow(connection)
+                    }
                 }
             }
 
@@ -125,35 +140,131 @@ public struct AgentSettingsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .onAppear(perform: reload)
+        .task { await reloadAll() }
         .onReceive(NotificationCenter.default.publisher(for: AgentConnectionStore.didChange)) { _ in
-            reload()
+            reloadOnDevice()
+        }
+    }
+
+    private var cliAccessCopy: String {
+        if app == .mov || app == .pod {
+            return "Create a Min Cloud token below for your agent. It works with the downloadable CLI against your cloud library."
+        }
+        return "Create a Min Cloud token below so whoami and catalog work. Import library JSON in Min Cloud for snapshot data — those writes do not sync back to this device."
+    }
+
+    @ViewBuilder
+    private var cloudCreateSection: some View {
+        if session.isSignedIn {
+            Section(
+                header: Text("New Min Cloud connection"),
+                footer: Text(allowWrite
+                     ? "Read and write for \(app.displayName). Every write creates an undo record."
+                     : "Read only for \(app.displayName). The agent can look up your library but cannot change it.")
+            ) {
+                TextField("Agent name", text: $issuedName)
+                Toggle("Allow writes", isOn: $allowWrite)
+                Button(isCreating ? "Creating…" : "Create connection") {
+                    Task { await createCloudConnection() }
+                }
+                .disabled(isCreating || issuedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        } else {
+            Section(
+                header: Text("New Min Cloud connection"),
+                footer: Text("Sign in to Min Cloud in Account first. App-minted tokens are not registered with the server.")
+            ) {
+                Link("Sign in to Min Cloud to create agent tokens", destination: session.accountURL)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func issuedTokenSection(_ token: String) -> some View {
+        Section(
+            header: Text("Copy this token now"),
+            footer: Text(issuedIsCloud
+                 ? "Stored as a hash on Min Cloud and cannot be shown again. Revoke any time below."
+                 : "On-device only. Not registered with Min Cloud.")
+        ) {
+            Text(token)
+                .font(.footnote.monospaced())
+                #if os(iOS) || os(macOS) || os(tvOS)
+                .textSelection(.enabled)
+                #endif
+            Button(copied ? "Copied token" : (issuedIsCloud ? "Copy Min Cloud token" : "Copy on-device token")) {
+                copyToPasteboard(token)
+                copied = true
+            }
+            if issuedIsCloud {
+                Button(copiedSetup ? "Copied setup" : "Copy CLI + MCP setup") {
+                    let setup = """
+                    \(AgentCloudConnectionClient.cliSetupText(token: token, baseURL: session.baseURL))
+
+                    MCP config:
+                    \(AgentCloudConnectionClient.mcpConfig(token: token, baseURL: session.baseURL))
+                    """
+                    copyToPasteboard(setup)
+                    copiedSetup = true
+                }
+            }
         }
     }
 
     private var safetyFooter: String {
         let parts = [undoMessage, exportMessage].compactMap { $0 }
         if parts.isEmpty {
-            return "Undo reverses the most recent agent write in \(app.displayName). Library JSON can be imported with min-agent import-library."
+            return "Undo reverses the most recent agent write in \(app.displayName). Library JSON can be imported in Min Cloud Account."
         }
         return parts.joined(separator: AgentSecurity.metadataSeparator)
     }
 
     @ViewBuilder
-    private func connectionRow(_ connection: AgentConnection) -> some View {
+    private func cloudConnectionRow(_ connection: AgentCloudConnection) -> some View {
+        let row = VStack(alignment: .leading, spacing: MinSpacing.xs) {
+            Text(connection.name)
+            Text("\(connection.permissionLabel)\(AgentSecurity.metadataSeparator)\(connection.isRevoked ? "Revoked" : "Active")")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !connection.scopes.isEmpty {
+                Text(connection.scopes.filter { $0.contains(".") }.joined(separator: AgentSecurity.metadataSeparator))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        #if os(tvOS)
+        row.contextMenu {
+            if !connection.isRevoked {
+                Button("Revoke", role: .destructive) {
+                    Task { await revokeCloud(connection.id) }
+                }
+            }
+        }
+        #else
+        row.swipeActions {
+            if !connection.isRevoked {
+                Button("Revoke", role: .destructive) {
+                    Task { await revokeCloud(connection.id) }
+                }
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func onDeviceConnectionRow(_ connection: AgentConnection) -> some View {
         let row = VStack(alignment: .leading, spacing: MinSpacing.xs) {
             Text(connection.name)
             Text("\(connection.permissionLabel)\(AgentSecurity.metadataSeparator)\(connection.isRevoked ? "Revoked" : "Active")")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        // swipeActions is unavailable on tvOS; use a context menu there instead.
         #if os(tvOS)
         row.contextMenu {
             if !connection.isRevoked {
                 Button("Revoke", role: .destructive) {
                     AgentConnectionStore.shared.revoke(id: connection.id)
-                    reload()
+                    reloadOnDevice()
                 }
             }
         }
@@ -162,27 +273,93 @@ public struct AgentSettingsView: View {
             if !connection.isRevoked {
                 Button("Revoke", role: .destructive) {
                     AgentConnectionStore.shared.revoke(id: connection.id)
-                    reload()
+                    reloadOnDevice()
                 }
             }
         }
         #endif
     }
 
-    private func reload() {
-        connections = AgentConnectionStore.shared.all().reversed()
+    private func reloadOnDevice() {
+        onDeviceConnections = AgentConnectionStore.shared.all().reversed()
     }
 
-    private func createConnection() {
+    @MainActor
+    private func reloadAll() async {
+        reloadOnDevice()
+        guard session.isSignedIn else {
+            cloudConnections = []
+            return
+        }
+        isLoadingCloud = true
+        defer { isLoadingCloud = false }
+        do {
+            cloudConnections = try await cloudClient.list()
+            errorMessage = nil
+        } catch let error as AgentCloudConnectionClient.ClientError {
+            errorMessage = error.errorDescription
+            if case .sessionExpired = error {
+                cloudConnections = []
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func createCloudConnection() async {
+        guard !isCreating else { return }
+        isCreating = true
+        defer { isCreating = false }
+        do {
+            let created = try await cloudClient.create(
+                name: issuedName,
+                apps: [app],
+                write: allowWrite
+            )
+            issuedToken = created.token
+            issuedIsCloud = true
+            copied = false
+            copiedSetup = false
+            errorMessage = nil
+            cloudConnections = try await cloudClient.list()
+        } catch let error as AgentCloudConnectionClient.ClientError {
+            issuedToken = nil
+            errorMessage = error.errorDescription
+        } catch {
+            issuedToken = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func revokeCloud(_ id: String) async {
+        do {
+            try await cloudClient.revoke(id: id)
+            if issuedIsCloud {
+                issuedToken = nil
+            }
+            cloudConnections = try await cloudClient.list()
+            errorMessage = nil
+        } catch let error as AgentCloudConnectionClient.ClientError {
+            errorMessage = error.errorDescription
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func createOnDeviceConnection() {
         let issued = AgentConnectionStore.shared.create(
             name: issuedName,
             app: app,
             write: allowWrite
         )
         issuedToken = issued.token
+        issuedIsCloud = false
         copied = false
+        copiedSetup = false
         errorMessage = nil
-        reload()
+        reloadOnDevice()
     }
 
     private func copyLibrary() {

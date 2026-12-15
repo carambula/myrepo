@@ -41,7 +41,7 @@ public struct AgentSettingsView: View {
     public let app: AgentAppID
     public var exporter: AgentLibraryExporting?
     public var session: any AgentCloudSessionProviding
-    public var cloudClient: AgentCloudConnectionClient
+    private let cloudClient: AgentCloudConnectionClient
 
     @State private var cloudConnections: [AgentCloudConnection] = []
     @State private var onDeviceConnections: [AgentConnection] = []

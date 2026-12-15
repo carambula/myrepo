@@ -3,14 +3,19 @@ import Foundation
 /// Supplies the signed-in Min Cloud session used to create and manage agent tokens.
 /// Host apps can inject a custom provider; the default reads the same UserDefaults
 /// keys mov/pod already write (`mincloud.token`, `mincloud.baseURL`).
-public protocol AgentCloudSessionProviding: Sendable {
+///
+/// Marked `@MainActor` so it matches apps that use `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`
+/// (WatchedIt, PodLink, fit min, YourTube, Cyclismo).
+@MainActor
+public protocol AgentCloudSessionProviding: AnyObject {
     var isSignedIn: Bool { get }
     var sessionToken: String? { get }
     var baseURL: URL { get }
     var accountURL: URL { get }
 }
 
-public struct AgentCloudUserDefaultsSession: AgentCloudSessionProviding {
+@MainActor
+public final class AgentCloudUserDefaultsSession: AgentCloudSessionProviding {
     public static let shared = AgentCloudUserDefaultsSession()
 
     public static let tokenKey = "mincloud.token"

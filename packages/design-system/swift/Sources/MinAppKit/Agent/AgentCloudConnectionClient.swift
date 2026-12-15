@@ -44,14 +44,30 @@ public struct AgentCloudCreatedConnection: Sendable {
 }
 
 /// Injectable transport so unit tests can stub Min Cloud without URLSession.
-public protocol AgentCloudHTTPPerforming: Sendable {
+@MainActor
+public protocol AgentCloudHTTPPerforming: AnyObject {
     func data(for request: URLRequest) async throws -> (Data, URLResponse)
 }
 
-extension URLSession: AgentCloudHTTPPerforming {}
+/// Default URLSession transport. Kept as a class so it can satisfy `AnyObject` HTTP protocols
+/// without fighting `Sendable` / default-MainActor app settings.
+@MainActor
+public final class AgentCloudURLSessionTransport: AgentCloudHTTPPerforming {
+    public static let shared = AgentCloudURLSessionTransport()
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await session.data(for: request)
+    }
+}
 
 /// Creates, lists, and revokes Min Cloud agent connections using the user's session.
-public struct AgentCloudConnectionClient: Sendable {
+@MainActor
+public final class AgentCloudConnectionClient {
     public enum ClientError: LocalizedError, Equatable, Sendable {
         case signedOut
         case sessionExpired
@@ -75,12 +91,12 @@ public struct AgentCloudConnectionClient: Sendable {
         }
     }
 
-    public var session: any AgentCloudSessionProviding
-    public var http: any AgentCloudHTTPPerforming
+    public let session: any AgentCloudSessionProviding
+    public let http: any AgentCloudHTTPPerforming
 
     public init(
         session: any AgentCloudSessionProviding = AgentCloudUserDefaultsSession.shared,
-        http: any AgentCloudHTTPPerforming = URLSession.shared
+        http: any AgentCloudHTTPPerforming = AgentCloudURLSessionTransport.shared
     ) {
         self.session = session
         self.http = http
@@ -116,6 +132,7 @@ public struct AgentCloudConnectionClient: Sendable {
 
     /// MCP snippet that points agents at Min Cloud (requires `MIN_AGENT_URL`).
     public static func mcpConfig(token: String, baseURL: URL) -> String {
+        let origin = normalizedOrigin(baseURL)
         let config: [String: Any] = [
             "mcpServers": [
                 "min-apps": [
@@ -123,7 +140,7 @@ public struct AgentCloudConnectionClient: Sendable {
                     "args": ["packages/agent-kit/src/cli.js", "mcp"],
                     "env": [
                         "MIN_AGENT_TOKEN": token,
-                        "MIN_AGENT_URL": baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        "MIN_AGENT_URL": origin
                     ]
                 ]
             ]
@@ -134,7 +151,7 @@ public struct AgentCloudConnectionClient: Sendable {
 
     /// Standalone CLI copy text (download `/min-agent.mjs` from Account).
     public static func cliSetupText(token: String, baseURL: URL) -> String {
-        let origin = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let origin = normalizedOrigin(baseURL)
         return """
         Download min-agent.mjs from Min Cloud Account, then:
 
@@ -182,6 +199,10 @@ public struct AgentCloudConnectionClient: Sendable {
         return decoder
     }
 
+    private static func normalizedOrigin(_ baseURL: URL) -> String {
+        baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
     private func decodeCreated(_ data: Data) throws -> AgentCloudCreatedConnection {
         do {
             let decoded = try decoder.decode(CreatedResponse.self, from: data)
@@ -212,7 +233,7 @@ public struct AgentCloudConnectionClient: Sendable {
         guard let token = session.sessionToken, !token.isEmpty else {
             throw ClientError.signedOut
         }
-        let origin = session.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let origin = Self.normalizedOrigin(session.baseURL)
         guard let url = URL(string: "\(origin)/\(path)") else {
             throw ClientError.network("Could not reach Min Cloud.")
         }

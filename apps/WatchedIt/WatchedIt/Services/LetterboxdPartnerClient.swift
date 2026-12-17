@@ -71,10 +71,15 @@ enum PartnerError: LocalizedError {
 }
 
 /// No shared cache, cookies or redirects for private reads and authorization codes.
+/// Completion-handler form (not async): swift-frontend crashes in SILGen on the
+/// async delegate witness during Release archive builds (Swift 6.4, Dec 2026).
 private final class PartnerSessionDelegate: NSObject, URLSessionTaskDelegate {
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
                                 willPerformHTTPRedirection response: HTTPURLResponse,
-                                newRequest request: URLRequest) async -> URLRequest? { nil }
+                                newRequest request: URLRequest,
+                                completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
 }
 
 @MainActor

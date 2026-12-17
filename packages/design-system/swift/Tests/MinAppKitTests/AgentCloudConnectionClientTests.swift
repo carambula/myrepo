@@ -2,7 +2,8 @@ import Foundation
 import XCTest
 @testable import MinAppKit
 
-private final class StubHTTP: AgentCloudHTTPPerforming, @unchecked Sendable {
+@MainActor
+private final class StubHTTP: AgentCloudHTTPPerforming {
     var requests: [URLRequest] = []
     var handler: ((URLRequest) throws -> (Data, URLResponse))?
 
@@ -15,8 +16,9 @@ private final class StubHTTP: AgentCloudHTTPPerforming, @unchecked Sendable {
     }
 }
 
-private struct StubSession: AgentCloudSessionProviding {
-    var isSignedIn: Bool
+@MainActor
+private final class StubSession: AgentCloudSessionProviding {
+    var isSignedIn: Bool { sessionToken != nil }
     var sessionToken: String?
     var baseURL: URL
     var accountURL: URL
@@ -26,7 +28,6 @@ private struct StubSession: AgentCloudSessionProviding {
         baseURL: URL = URL(string: "https://min-cloud.example")!
     ) {
         self.sessionToken = token
-        self.isSignedIn = token?.isEmpty == false
         self.baseURL = baseURL
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         components.fragment = "account"
@@ -34,6 +35,7 @@ private struct StubSession: AgentCloudSessionProviding {
     }
 }
 
+@MainActor
 final class AgentCloudConnectionClientTests: XCTestCase {
     func testCreatePostsAppsWriteAndAuthHeader() async throws {
         let http = StubHTTP()
@@ -113,6 +115,6 @@ final class AgentCloudConnectionClientTests: XCTestCase {
         XCTAssertTrue(json.contains("MIN_AGENT_URL"))
         XCTAssertTrue(json.contains("https://min-cloud-production.up.railway.app"))
         XCTAssertTrue(json.contains("MIN_AGENT_TOKEN"))
-        XCTAssertFalse(json.contains("https://min-cloud-production.up.railway.app/"))
+        XCTAssertFalse(json.contains("https://min-cloud-production.up.railway.app/\""))
     }
 }

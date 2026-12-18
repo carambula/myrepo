@@ -330,7 +330,9 @@ struct PodcastListView: View {
             .onChange(of: width) { _, newValue in pageWidth = newValue }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
+        // The pager's frame ends at the bottom safe area. Clip the off-screen page at the
+        // sides and top, but leave the bottom open so rows scroll under the home indicator.
+        .clipShape(Rectangle().scale(x: 1, y: 2, anchor: .top))
         .simultaneousGesture(layoutPagerGesture)
     }
 

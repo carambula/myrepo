@@ -52,18 +52,54 @@ struct EpisodeArchiveTests {
         #expect(merged.map(\.title) == ["Newer", "Older"])
     }
 
+    @Test
+    func keepsLinkedShowNotesFromFeedWhenCatalogHasOnlyTheSummary() {
+        let summary = "On today\u{2019}s show Andrew and Ben talk about computers."
+        let linked = "<p>\(summary)</p><p>Read the <a href=\"https://example.com/report\">report here</a>.</p>"
+        let catalog = episode(id: "ep", title: "Catalog title", date: date(2026, 12, 18), notes: summary)
+        let live = episode(id: "ep", title: "Live title", date: date(2026, 12, 18), notes: linked)
+
+        let merged = EpisodeArchive.merge([catalog], [live])
+        #expect(merged.count == 1)
+        #expect(merged[0].description == linked)
+        #expect(merged[0].title == "Catalog title")
+    }
+
+    @Test
+    func keepsCatalogShowNotesWhenFeedCopyHasLess() {
+        let summary = "Michael Mann\u{2019}s heist epic, revisited."
+        let catalog = episode(id: "ep", title: "Heat", date: date(2025, 3, 1), notes: summary)
+        let live = episode(id: "ep", title: "Heat", date: date(2025, 3, 1), notes: "")
+
+        let merged = EpisodeArchive.merge([catalog], [live])
+        #expect(merged[0].description == summary)
+    }
+
+    @Test
+    func keepsFullerShowNotesWhenLiveCopyReplacesUndatedCatalogCopy() {
+        let longer = "The longer notes are on the undated copy."
+        let catalog = episode(id: "ep", title: "Rocky", date: .distantPast, notes: longer)
+        let live = episode(id: "ep", title: "Rocky", date: date(2025, 3, 4), notes: "Short.")
+
+        let merged = EpisodeArchive.merge([catalog], [live])
+        #expect(Calendar(identifier: .gregorian).component(.year, from: merged[0].publishDate) == 2025)
+        #expect(merged[0].description == longer)
+    }
+
     private func episode(
         id: String,
         title: String,
         date: Date,
-        audio: String = "https://example.com/audio.mp3"
+        audio: String? = nil,
+        notes: String = ""
     ) -> Episode {
         Episode(
             id: id,
             podcastID: "rewatchables",
             title: title,
+            description: notes,
             publishDate: date,
-            audioURL: URL(string: audio)!
+            audioURL: URL(string: audio ?? "https://example.com/\(id).mp3")!
         )
     }
 

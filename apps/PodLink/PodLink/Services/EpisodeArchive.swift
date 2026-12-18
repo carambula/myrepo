@@ -10,10 +10,14 @@ enum EpisodeArchive {
             let keys = identityKeys(for: episode)
             guard !keys.isEmpty else { continue }
             if let existingIndex = keys.compactMap({ indexByKey[$0] }).first {
-                if !hasUsablePublishDate(merged[existingIndex].publishDate),
+                let existing = merged[existingIndex]
+                var kept = existing
+                if !hasUsablePublishDate(existing.publishDate),
                    hasUsablePublishDate(episode.publishDate) {
-                    merged[existingIndex] = episode
+                    kept = episode
                 }
+                kept.description = fullerShowNotes(existing.description, episode.description)
+                merged[existingIndex] = kept
                 continue
             }
             let index = merged.count
@@ -29,6 +33,13 @@ enum EpisodeArchive {
             return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
         }
         return Array(sorted.prefix(archiveCap))
+    }
+
+    /// Min Cloud stores a feed's plain `<description>` summary, while the feed itself usually
+    /// carries the full notes, links included, in `<content:encoded>`. Whichever copy of an
+    /// episode is kept, it gets the longer notes so those links are not dropped.
+    static func fullerShowNotes(_ first: String, _ second: String) -> String {
+        second.utf8.count > first.utf8.count ? second : first
     }
 
     static func identityKey(for episode: Episode) -> String {

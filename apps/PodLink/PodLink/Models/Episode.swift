@@ -4,7 +4,8 @@ struct Episode: Identifiable, Codable, Hashable {
     let id: String
     let podcastID: String
     let title: String
-    let description: String
+    /// Show notes as the feed sent them, usually HTML.
+    var description: String
     let publishDate: Date
     let duration: TimeInterval
     let audioURL: URL

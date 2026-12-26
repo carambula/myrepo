@@ -33,6 +33,7 @@ public struct PullToDismissConfiguration {
 public struct PullToDismissEngineModifier<CloseButton: View>: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     @State private var scrollObserver = PullToDismissScrollObserver()
+    @State private var dismissRelay = SheetDismissRelay()
     @State private var isAtBottom: Bool = false
     @State private var overscrollDistance: CGFloat = 0
     @State private var isDragging: Bool = false
@@ -84,7 +85,7 @@ public struct PullToDismissEngineModifier<CloseButton: View>: ViewModifier {
                 .onDisappear {
                     scrollObserver.onStateChange = nil
                 }
-                .edgeSwipeToDismiss { following, _ in
+                .edgeSwipeToDismiss(relay: dismissRelay) { following, _ in
                     scrollObserver.isSheetFollowing = following
                 }
 
@@ -131,7 +132,7 @@ public struct PullToDismissEngineModifier<CloseButton: View>: ViewModifier {
         guard !isDismissing, !scrollObserver.isSheetFollowing else { return }
         if releasedWhileActive {
             isDismissing = true
-            if SheetHeroSession.shared.requestInteractiveDismiss() {
+            if dismissRelay.requestDismiss() {
                 return
             }
             dismiss()

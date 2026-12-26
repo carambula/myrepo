@@ -18,13 +18,15 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
     let onDismiss: (_ animated: Bool) -> Void
     let onFollowingChange: (Bool, EdgeSwipeToDismiss.Activation) -> Void
     var heroID: String?
+    var dismissRelay: SheetDismissRelay?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             configuration: configuration,
             onDismiss: onDismiss,
             onFollowingChange: onFollowingChange,
-            heroID: heroID
+            heroID: heroID,
+            dismissRelay: dismissRelay
         )
     }
 
@@ -86,6 +88,7 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
         var onDismiss: (_ animated: Bool) -> Void
         var onFollowingChange: (Bool, EdgeSwipeToDismiss.Activation) -> Void
         var heroID: String?
+        private let dismissRelay: SheetDismissRelay?
         weak var probeView: ProbeView?
 
         private weak var containerView: UIView?
@@ -123,12 +126,14 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
             configuration: EdgeSwipeToDismissConfiguration,
             onDismiss: @escaping (_ animated: Bool) -> Void,
             onFollowingChange: @escaping (Bool, EdgeSwipeToDismiss.Activation) -> Void,
-            heroID: String?
+            heroID: String?,
+            dismissRelay: SheetDismissRelay?
         ) {
             self.configuration = configuration
             self.onDismiss = onDismiss
             self.onFollowingChange = onFollowingChange
             self.heroID = heroID
+            self.dismissRelay = dismissRelay
         }
 
         func attachIfNeeded() {
@@ -165,14 +170,14 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
         private func registerDismissHandlerIfNeeded() {
             guard !didRegisterDismissHandler else { return }
             didRegisterDismissHandler = true
-            SheetHeroSession.shared.pushDismissHandler { [weak self] in
+            dismissRelay?.connect { [weak self] in
                 self?.beginProgrammaticDismiss()
             }
         }
 
         func detach() {
             if didRegisterDismissHandler {
-                SheetHeroSession.shared.popDismissHandler()
+                dismissRelay?.disconnect()
                 didRegisterDismissHandler = false
             }
             stopFollowDisplayLink()
@@ -1424,11 +1429,38 @@ enum SheetPresentationViews {
     }
 }
 
+/// Connects a sheet's pull-up close button to the drag host of that same
+/// sheet, so the close leaves with the host's motion.
+///
+/// Each sheet owns its own relay, so a close on the top sheet can never
+/// reach the host of a sheet under it. That matters most for a zoom sheet,
+/// which has no host of its own, opened from a sheet that does.
+final class SheetDismissRelay {
+    private var handler: (() -> Void)?
+
+    func connect(_ handler: @escaping () -> Void) {
+        self.handler = handler
+    }
+
+    func disconnect() {
+        handler = nil
+    }
+
+    /// False when this sheet has no drag host, as on a system zoom sheet.
+    /// The caller then dismisses the sheet itself.
+    func requestDismiss() -> Bool {
+        guard let handler else { return false }
+        handler()
+        return true
+    }
+}
+
 public struct EdgeSwipeToDismissModifier: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.sheetHeroPresentedID) private var heroID
     public let configuration: EdgeSwipeToDismissConfiguration
     public let onFollowingChange: (Bool, EdgeSwipeToDismiss.Activation) -> Void
+    let dismissRelay: SheetDismissRelay?
 
     public init(
         configuration: EdgeSwipeToDismissConfiguration = .default,
@@ -1436,6 +1468,16 @@ public struct EdgeSwipeToDismissModifier: ViewModifier {
     ) {
         self.configuration = configuration
         self.onFollowingChange = onFollowingChange
+        self.dismissRelay = nil
+    }
+
+    init(
+        dismissRelay: SheetDismissRelay,
+        onFollowingChange: @escaping (Bool, EdgeSwipeToDismiss.Activation) -> Void
+    ) {
+        self.configuration = .default
+        self.onFollowingChange = onFollowingChange
+        self.dismissRelay = dismissRelay
     }
 
     /// Apple's zoom transition is continuously interactive. Hijacking it with
@@ -1468,7 +1510,8 @@ public struct EdgeSwipeToDismissModifier: ViewModifier {
                             }
                         },
                         onFollowingChange: onFollowingChange,
-                        heroID: heroID
+                        heroID: heroID,
+                        dismissRelay: dismissRelay
                     )
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
@@ -1488,6 +1531,18 @@ extension View {
     ) -> some View {
         modifier(EdgeSwipeToDismissModifier(
             configuration: configuration,
+            onFollowingChange: onFollowingChange
+        ))
+    }
+
+    /// Edge swipe for a sheet that also has a pull-up close button. `relay`
+    /// lets that button dismiss through this sheet's drag host.
+    func edgeSwipeToDismiss(
+        relay: SheetDismissRelay,
+        onFollowingChange: @escaping (Bool, EdgeSwipeToDismiss.Activation) -> Void
+    ) -> some View {
+        modifier(EdgeSwipeToDismissModifier(
+            dismissRelay: relay,
             onFollowingChange: onFollowingChange
         ))
     }

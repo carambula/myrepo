@@ -153,7 +153,6 @@ final class SheetHeroSession {
     static let shared = SheetHeroSession()
 
     private(set) var coveredIDs: Set<String> = []
-    private var dismissHandlers: [() -> Void] = []
 
     // Zoom bookkeeping is written while SwiftUI builds views and read by
     // UIKit guards, always on the main thread. It stays out of observation
@@ -217,26 +216,6 @@ final class SheetHeroSession {
 
     func isCovered(_ id: String) -> Bool {
         coveredIDs.contains(id)
-    }
-
-    /// Edge-swipe hosts push a handler so close / pull-to-dismiss can fling
-    /// through the same motion (including off-screen image fill) instead of
-    /// the system zoom, which breaks when the source cell is gone.
-    func pushDismissHandler(_ handler: @escaping () -> Void) {
-        dismissHandlers.append(handler)
-    }
-
-    func popDismissHandler() {
-        if !dismissHandlers.isEmpty {
-            dismissHandlers.removeLast()
-        }
-    }
-
-    @discardableResult
-    func requestInteractiveDismiss() -> Bool {
-        guard let handler = dismissHandlers.last else { return false }
-        handler()
-        return true
     }
 }
 

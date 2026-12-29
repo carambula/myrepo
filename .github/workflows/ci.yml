@@ -68,53 +68,18 @@ jobs:
             | xcbeautify --renderer github-actions || exit 1
 
   apps:
-    name: Build ${{ matrix.name }}
+    name: Build apps
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: fit min
-            project: apps/fit min/fit min.xcodeproj
-            scheme: fit min
-            destination: generic/platform=iOS Simulator
-          - name: mov min
-            project: apps/WatchedIt/WatchedIt.xcodeproj
-            scheme: WatchedIt
-            destination: generic/platform=iOS Simulator
-          - name: mov min TV
-            project: apps/WatchedIt/WatchedIt.xcodeproj
-            scheme: WatchedItTV
-            destination: generic/platform=tvOS Simulator
-          - name: pod min
-            project: apps/PodLink/PodLink.xcodeproj
-            scheme: PodLink
-            destination: generic/platform=iOS Simulator
-          - name: vid min
-            project: apps/YourTube/YourTube.xcodeproj
-            scheme: YourTube
-            destination: generic/platform=iOS Simulator
-          - name: cyc min
-            project: apps/Cyclismo/Cyclismo Guide.xcodeproj
-            scheme: Cyclismo Guide
-            destination: generic/platform=iOS Simulator
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
       - name: Select Xcode 26
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
 
-      # These apps set SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor, which MinAppKit's own tests do not exercise.
-      - name: Build
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -project "${{ matrix.project }}" \
-            -scheme "${{ matrix.scheme }}" \
-            -destination "${{ matrix.destination }}" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            | xcbeautify --renderer github-actions || exit 1
+      # One runner for all six: macOS runners are the scarce part, not the minutes.
+      - name: Build every app that links MinAppKit
+        run: bash .github/scripts/build_apps.sh
 
   spinmin:
     name: SpinMin build and test

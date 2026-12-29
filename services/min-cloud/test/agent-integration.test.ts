@@ -26,7 +26,9 @@ test("standalone CLI against the agent router and PostgreSQL", { skip: !database
   });
   assert.equal((await query("SELECT current_schema()")).rows[0].current_schema, schema);
   const { runMigrations, defaultMigrationsDir } = await import("../src/migrate.js");
-  await runMigrations(defaultMigrationsDir());
+  // Test files run in parallel and CREATE EXTENSION races across schemas of one database.
+  await admin.query("SELECT pg_advisory_lock(4732)");
+  await runMigrations(defaultMigrationsDir()).finally(() => admin.query("SELECT pg_advisory_unlock(4732)"));
   const { createSession, createUser } = await import("../src/auth.js");
   const { default: router } = await import("../src/routes/agent.js");
   const server = express().use(express.json()).use(router).listen(0, "127.0.0.1");

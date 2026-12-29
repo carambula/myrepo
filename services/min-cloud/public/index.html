@@ -69,43 +69,42 @@
           <div id="accountSummary" class="panel"></div>
           <section class="panel stack" aria-labelledby="agentTitle">
             <h2 id="agentTitle">Agent access</h2>
-            <p class="lede">Choose what your agent can use. Give it a separate token for each connection. You can revoke access here.</p>
-            <form id="agentForm" class="stack">
-              <label>Agent name<input name="name" required maxlength="80" placeholder="My assistant" /></label>
-              <fieldset class="agent-apps">
-                <legend>Synced libraries</legend>
-                <label><input type="checkbox" name="apps" value="mov" />mov min</label>
-                <label><input type="checkbox" name="apps" value="pod" />pod min</label>
-              </fieldset>
-              <fieldset class="agent-apps">
-                <legend>Snapshots</legend>
-                <label><input type="checkbox" name="apps" value="vid" />vid min</label>
-                <label><input type="checkbox" name="apps" value="cyc" />cyc min</label>
-                <label><input type="checkbox" name="apps" value="spin" />spin min</label>
-                <label><input type="checkbox" name="apps" value="fit" />fit min</label>
-              </fieldset>
-              <p class="meta">Snapshot changes stay in Min Cloud. They don’t change the device or start a timer on your phone.</p>
-              <label>Permission
-                <select name="permission">
-                  <option value="read">Read only</option>
-                  <option value="write">Read and write</option>
-                </select>
-              </label>
-              <button type="submit">Create connection</button>
-            </form>
-            <div id="agentSecret" class="hidden stack">
-              <label>Save this token now. It won’t be shown again.<input type="password" id="agentValue" readonly autocomplete="off" /></label>
-              <div class="row actions">
-                <button type="button" id="agentCopy">Copy token</button>
-                <button type="button" class="secondary" id="agentDone">Hide token</button>
+            <p class="lede">Connect an agent with a code. You choose what it can use, and you never handle a token.</p>
+            <div id="agentList" class="stack"></div>
+            <button type="button" id="agentConnect">Connect an agent</button>
+            <div id="agentPairing" class="hidden stack pairing" aria-live="polite">
+              <div id="pairCode" class="stack">
+                <p class="meta">Give your agent this code. It works once.</p>
+                <output id="pairCodeValue" class="pair-code"></output>
+                <p class="meta">Your agent runs this. It is safe to paste: it holds the code, not a token.</p>
+                <code id="pairCommand" class="pair-command"></code>
+                <p id="pairWaiting" class="meta agent-meta"></p>
+                <div class="row actions">
+                  <button type="button" id="pairCopy">Copy command</button>
+                  <button type="button" class="secondary" id="pairCancel">Cancel</button>
+                </div>
+              </div>
+              <form id="pairApprove" class="hidden stack">
+                <h3 id="pairWho"></h3>
+                <p class="meta">Check number <strong id="pairCheck" class="pair-check"></strong>. Approve only if your agent shows the same number.</p>
+                <p id="pairReplaces" class="meta hidden"></p>
+                <div id="pairGrants" class="stack"></div>
+                <p class="meta">vid, cyc, spin and fit min are read-only copies of what is on your device.</p>
+                <div class="row actions">
+                  <button type="submit" id="pairApproveButton">Approve</button>
+                  <button type="button" class="secondary" id="pairDeny">Deny</button>
+                </div>
+              </form>
+              <div id="pairEnded" class="hidden stack">
+                <p id="pairEndedMessage"></p>
+                <button type="button" id="pairRetry">Get a new code</button>
               </div>
             </div>
-            <p class="meta">Give your agent the <a href="/min-agent.mjs" download>Node CLI</a> and set <code>MIN_AGENT_TOKEN</code> in its secret store. Run <code>node min-agent.mjs catalog</code> to see permitted actions.</p>
-            <div id="agentList" class="stack"></div>
+            <p class="meta">Your agent needs Node 18 or later and the <a href="/min-agent.mjs" download>Node CLI</a>. <code>node min-agent.mjs status</code> shows what it can use.</p>
             <details>
               <summary>Import an app snapshot</summary>
               <form id="snapshotForm" class="stack">
-                <p class="meta">In the app, open Connected agents and copy the library JSON. Import replaces the supplied collections and expires previous undo records for that app.</p>
+                <p class="meta">In the app, open Agent Access and copy the library JSON. Import replaces the supplied collections and expires previous undo records for that app.</p>
                 <label>App<select name="app">
                   <option value="vid">vid min</option><option value="cyc">cyc min</option>
                   <option value="spin">spin min</option><option value="fit">fit min</option>

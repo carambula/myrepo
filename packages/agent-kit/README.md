@@ -2,9 +2,27 @@
 
 ## Give an agent CLI access
 
-1. Sign in to [Min Cloud Account](https://min-cloud-production.up.railway.app/#account) as the human. Under **Agent access**, name the agent, check its apps, and choose read only (default) or read and write. Use a separate connection for each agent. Revoke it here.
-2. Store the one-time `minagt_…` value as `MIN_AGENT_TOKEN` in the agent runtime. Never give an agent the account session, put a token on the command line, or paste it into chat.
-3. Download **Node CLI** from Account (`/min-agent.mjs`). This single file needs Node 18+ and no packages or checkout. It defaults to production Min Cloud. For another deployment, set `MIN_AGENT_URL` to its HTTPS origin, or HTTP on loopback for development.
+Nobody copies a token. The person gets a short code, the agent claims it, and the person approves.
+
+1. **Person:** in any min app open Settings, **Agent Access**, **Connect an agent** (or [Min Cloud Account](https://min-cloud-production.up.railway.app/#account) on the web). It shows a code such as `K7QM-2XRP` that works once and lasts 10 minutes.
+2. **Agent:** download the single-file CLI (`/min-agent.mjs`, Node 18+, no packages) and run `node min-agent.mjs connect K7QM-2XRP --name Tobo`. It prints a four-digit check number and waits. A link from the app (`…/connect#K7QM-2XRP`) works in place of the code and carries its own server.
+3. **Person:** the app shows "Tobo wants access" with the same check number and a per-app list. Trim it, then Approve or Deny.
+
+The CLI creates the token itself, sends only its hash, and keeps the token in `~/.config/min-agent/credentials.json` (mode 0600; `MIN_AGENT_CREDENTIALS` moves it). One connection covers every app the person approved. Connecting again under the same name replaces the old connection. `connect` can be interrupted and run again with the same code; `--no-wait` returns at once and the next command finishes the job. `--apps mov,pod` and `--read-only` ask for less.
+
+`node min-agent.mjs status` says whether the agent is connected, as whom, and to which apps. Every failure is one sentence in `message`, a stable `error` code, the specific `reason` and usually a `hint`:
+
+| `reason` | What it means |
+|----|----|
+| `not_connected` | Nothing saved for this server. Connect with a code. |
+| `pending_approval` | Claimed, waiting for the person. The message repeats the check number. |
+| `declined`, `approval_expired`, `code_expired`, `code_invalid`, `code_used` | The code or request ended. Ask for a new code. |
+| `token_unknown` | This server has never seen the token. It may belong to another server. |
+| `revoked`, `replaced` | The person revoked the connection, or the agent reconnected under the same name. |
+| `wrong_app` | The connection is not allowed to read or change that app. `granted` lists what it can use. |
+| `unreachable` | The server did not answer. Nothing was sent, unless the message says it timed out. |
+
+`MIN_AGENT_URL` selects another deployment (HTTPS, or HTTP on loopback). A runtime that already injects `MIN_AGENT_TOKEN` keeps working: that variable overrides the saved connection. Never give an agent the account session, put a token on the command line, or paste one into chat.
 
 ```bash
 node min-agent.mjs whoami
@@ -22,7 +40,7 @@ node min-agent.mjs undo --undo-id "$UNDO_ID"
 
 ## What changes
 
-`source` identifies the server or `local`. On Min Cloud, `storage: "cloud"` uses the account's movie and podcast tables. Podcast listening history is the account’s agent history, not a live read of the player. `storage: "snapshot"` uses a separate per-user library for each of the other four apps. To seed it, choose **Connected agents → Copy library JSON** on the device, then **Import an app snapshot** in Min Cloud Account. Import replaces only supplied collections and expires prior undo records for that app. Snapshots start empty. They do **not** sync to devices, trigger playback or start physical timers.
+`source` identifies the server or `local`. On Min Cloud, `storage: "cloud"` uses the account's movie and podcast tables. Podcast listening history is the account’s agent history, not a live read of the player. `storage: "snapshot"` uses a separate per-user library for each of the other four apps. To seed it, choose **Agent Access → Copy library JSON** on the device, then **Import an app snapshot** in Min Cloud Account. Import replaces only supplied collections and expires prior undo records for that app. Snapshots start empty. They do **not** sync to devices, trigger playback or start physical timers.
 
 | App | Tools |
 |-----|--------|
@@ -122,7 +140,8 @@ node packages/agent-kit/src/cli.js import-library ~/Downloads/mov-min-library.js
 
 ## Security
 
-- Tokens are hashed at rest. Revoke a local token with `min-agent revoke <id>`, a cloud token on the web, and a device token on the device.
+- Tokens are hashed at rest, and a Min Cloud token never leaves the agent that generated it. Revoke a Min Cloud connection in any min app or on the web, and a local token with `min-agent revoke <id>`.
+- Pairing codes are stored hashed, work once and expire after 10 minutes. Starting, approving and revoking need the person's sign-in; an agent token can do none of them.
 - The HTTP server binds to `127.0.0.1` by default.
 - Audit logs never store tokens.
 - Every write emits an undo record owned by that connection.

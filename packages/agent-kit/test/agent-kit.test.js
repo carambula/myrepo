@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -10,7 +12,8 @@ import { createConnection, findConnectionByToken, hashToken, mcpConfigSnippet } 
 import { AgentGateway } from '../src/gateway.js';
 import { createAgentHttpServer } from '../src/http.js';
 import { createMcpServer } from '../src/mcp.js';
-import { AgentError, APP_IDS, TOOLS, allScopes, toolsForScopes } from '../src/protocol.js';
+import { AgentError, APP_IDS, FAILURES, TOOLS, allScopes, failure, toolsForScopes } from '../src/protocol.js';
+import { LOCAL_FAILURES } from '../../../services/min-cloud/public/min-agent.mjs';
 import { toolHandlers } from '../src/tools.js';
 import { FileStore, emptyLibrary } from '../src/store.js';
 
@@ -371,4 +374,172 @@ test('long-running gateways respect imports and revocations from owner CLI proce
   owner.state.connections[0].revokedAt = new Date().toISOString();
   owner.persist();
   await assert.rejects(gateway.call(token, 'list_timers'), { code: 'revoked' });
+});
+
+// The connect flow, against a stand-in for Min Cloud's pairing endpoints.
+
+const standalone = fileURLToPath(new URL('../../../services/min-cloud/public/min-agent.mjs', import.meta.url));
+const workspace = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+
+async function fakeCloud(t) {
+  const state = { claims: [], approved: new Set(), tokens: [], onClaim: null };
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+      const reply = (status, payload) => {
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(payload));
+      };
+      if (token) state.tokens.push(token);
+      const pending = { ok: true, status: 'pending', name: body.name || 'Tobo', checkNumber: '4821', pollAfterMs: 1,
+        message: 'Tobo is waiting for approval. Check number 4821.' };
+      if (req.url === '/v1/agent/pair/claim') {
+        state.claims.push(body);
+        state.onClaim?.(body);
+        return reply(200, pending);
+      }
+      const known = state.claims.some(claim => claim.tokenHash === sha256(token));
+      if (!known) return reply(401, failure('token_unknown').toJSON());
+      const approved = state.approved.has(sha256(token));
+      if (req.url === '/v1/agent/pair/status') {
+        return reply(200, approved ? { ok: true, status: 'approved', name: 'Tobo', access: { mov: 'read' } } : pending);
+      }
+      if (!approved) return reply(401, failure('pending_approval', { name: 'Tobo', checkNumber: '4821' }).toJSON());
+      if (req.url === '/tools') return reply(200, { ok: true, tools: TOOLS.filter(tool => tool.name === 'whoami') });
+      if (req.url === '/invoke') return reply(200, { ok: true, connection: { name: 'Tobo' } });
+      res.writeHead(502, { 'Content-Type': 'text/html' });
+      res.end('<h1>Bad gateway</h1>');
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return { state, base: `http://127.0.0.1:${server.address().port}` };
+}
+
+function agentMachine(base) {
+  const file = join(mkdtempSync(join(tmpdir(), 'min-agent-connect-')), 'config', 'credentials.json');
+  const run = (args, env = {}, script = standalone) => new Promise(resolve => {
+    execFile(process.execPath, [script, ...args], {
+      env: { PATH: process.env.PATH, MIN_AGENT_CREDENTIALS: file, ...(base ? { MIN_AGENT_URL: base } : {}), ...env },
+    }, (error, stdout, stderr) => resolve({
+      ok: !error, stdout, stderr,
+      // Results are one JSON document on stdout; failures are one JSON line at the end of stderr.
+      json: JSON.parse(error ? stderr.trim().split('\n').at(-1) : stdout),
+    }));
+  });
+  return { file, run, saved: () => JSON.parse(readFileSync(file, 'utf8')) };
+}
+
+test('the CLI and the server describe connection failures with the same sentences', () => {
+  const details = { address: 'https://example.invalid', status: 502 };
+  for (const [reason, local] of Object.entries(LOCAL_FAILURES)) {
+    const shared = FAILURES[reason](details);
+    assert.deepEqual(local(details), { code: shared.code, message: shared.message, ...(shared.hint ? { hint: shared.hint } : {}) });
+  }
+  assert.equal(failure('wrong_app', { name: 'Tobo', tool: TOOLS.find(tool => tool.name === 'list_podcasts'), scopes: ['mov.read'] }).message,
+    "Tobo isn't allowed to read pod min. Granted: mov min (read).");
+  assert.equal(failure('revoked', { name: 'Tobo', at: '2026-12-29T16:52:00Z' }).message, 'Tobo was revoked on Dec 29.');
+});
+
+test('connect saves a private token, survives an interruption and finishes on the next command', async t => {
+  const { state, base } = await fakeCloud(t);
+  const agent = agentMachine(base);
+  assert.equal((await agent.run(['whoami'])).json.reason, 'not_connected');
+  assert.equal(state.tokens.length, 0, 'nothing is sent without a connection');
+
+  // Kill the first connect while it waits for approval.
+  const claimed = new Promise(resolve => { state.onClaim = resolve; });
+  const child = spawn(process.execPath, [standalone, 'connect', 'K7QM-2XRP', '--name', 'Tobo'], {
+    env: { PATH: process.env.PATH, MIN_AGENT_CREDENTIALS: agent.file, MIN_AGENT_URL: base }, stdio: 'ignore',
+  });
+  const first = await claimed;
+  child.kill('SIGKILL');
+  await new Promise(resolve => child.on('exit', resolve));
+  assert.equal(first.code, 'K7QM2XRP');
+  assert.equal(first.name, 'Tobo');
+  assert.equal(statSync(agent.file).mode & 0o777, 0o600);
+  assert.equal(statSync(join(agent.file, '..')).mode & 0o777, 0o700);
+  assert.equal(agent.saved().servers[base].token, undefined);
+
+  // Still waiting: ordinary commands say so instead of "unauthorized".
+  const waiting = await agent.run(['whoami']);
+  assert.equal(waiting.json.reason, 'pending_approval');
+  assert.equal(waiting.json.checkNumber, '4821');
+
+  // Running connect again resumes with the same token rather than burning the code.
+  const again = await agent.run(['connect', 'k7qm 2xrp', '--no-wait']);
+  assert.equal(again.json.pending, true);
+  assert.ok(again.stderr.includes('Check number: 4821'));
+  assert.equal(state.claims.length, 2);
+  assert.equal(state.claims[1].tokenHash, first.tokenHash);
+
+  state.approved.add(first.tokenHash);
+  const who = await agent.run(['whoami']);
+  assert.ok(who.ok, who.stderr);
+  assert.equal(who.json.connection.name, 'Tobo');
+  const saved = agent.saved().servers[base];
+  assert.equal(sha256(saved.token), first.tokenHash);
+  assert.equal(saved.pending, undefined);
+  for (const output of [who.stdout, again.stdout, again.stderr, waiting.stderr]) {
+    assert.equal(output.includes(saved.token), false);
+  }
+  const status = await agent.run(['status'], {}, workspace);
+  assert.equal(status.json.connected, true);
+  assert.equal(status.json.tokenFrom, agent.file);
+  assert.deepEqual(status.json.access, { mov: 'read' });
+});
+
+test('a link carries its own server, and an injected token still overrides the saved one', async t => {
+  const { state, base } = await fakeCloud(t);
+  const agent = agentMachine(null);
+  state.onClaim = claim => state.approved.add(claim.tokenHash);
+  const connected = await agent.run(['connect', `${base}/connect#K7QM-2XRP`]);
+  assert.ok(connected.ok, connected.stderr);
+  assert.equal(connected.json.server, base);
+  assert.match(state.claims[0].name, /^Agent on /);
+  // No MIN_AGENT_URL needed afterwards.
+  assert.equal((await agent.run(['whoami'])).json.connection.name, 'Tobo');
+
+  state.tokens.length = 0;
+  const injected = await agent.run(['status'], { MIN_AGENT_TOKEN: 'minagt_injected', MIN_AGENT_URL: base });
+  assert.deepEqual(state.tokens, ['minagt_injected']);
+  assert.equal(injected.json.reason, 'token_unknown');
+  assert.equal(injected.json.tokenFrom, 'MIN_AGENT_TOKEN');
+
+  // Pointed at a different server, say which one the saved connection is for.
+  const elsewhere = await agent.run(['whoami'], { MIN_AGENT_URL: 'http://127.0.0.1:9' });
+  assert.equal(elsewhere.json.reason, 'not_connected');
+  assert.ok(elsewhere.json.hint.includes(base));
+});
+
+test('an unreachable server, a non-Min Cloud answer and a damaged file are each named', async t => {
+  const { base } = await fakeCloud(t);
+  const closed = createServer();
+  await new Promise(resolve => closed.listen(0, '127.0.0.1', resolve));
+  const dead = `http://127.0.0.1:${closed.address().port}`;
+  await new Promise(resolve => closed.close(resolve));
+
+  const offline = await agentMachine(dead).run(['whoami'], { MIN_AGENT_TOKEN: 'minagt_any' });
+  assert.equal(offline.json.error, 'unreachable');
+  assert.equal(offline.json.message, `Couldn't reach Min Cloud at ${dead}. Nothing was sent.`);
+  const agent = agentMachine(dead);
+  const failed = await agent.run(['connect', 'K7QM-2XRP']);
+  assert.equal(failed.json.error, 'unreachable');
+  assert.ok(agent.saved().servers[dead].pending, 'the code can be retried once the server is back');
+
+  const bad = await agentMachine(base).run(['whoami'], { MIN_AGENT_CREDENTIALS: fileURLToPath(import.meta.url) });
+  assert.equal(bad.json.error, 'credentials_unreadable');
+
+  // A proxy error page is not Min Cloud.
+  const html = createServer((_req, res) => res.writeHead(502, { 'Content-Type': 'text/html' }).end('<h1>Bad gateway</h1>'));
+  await new Promise(resolve => html.listen(0, '127.0.0.1', resolve));
+  t.after(() => html.close());
+  const origin = `http://127.0.0.1:${html.address().port}`;
+  const notCloud = await agentMachine(origin).run(['whoami'], { MIN_AGENT_TOKEN: 'minagt_any' });
+  assert.equal(notCloud.json.error, 'gateway_error');
+  assert.equal(notCloud.json.message, `${origin} answered, but not as Min Cloud (HTTP 502).`);
 });

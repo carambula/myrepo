@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { AGENT_TOKEN_PREFIX, AgentError, allScopes, expandScopes } from './protocol.js';
+import { AGENT_TOKEN_PREFIX, AgentError, allScopes, expandScopes, failure } from './protocol.js';
 
 export function hashToken(token) {
   return createHash('sha256').update(String(token), 'utf8').digest('hex');
@@ -58,10 +58,10 @@ export function findConnectionByToken(connections, token) {
 
 export function assertActiveConnection(connection) {
   if (!connection) {
-    throw new AgentError('unauthorized', 'Missing or invalid agent token.', 401);
+    throw failure('token_unknown');
   }
   if (connection.revokedAt) {
-    throw new AgentError('revoked', 'This agent connection has been revoked.', 403);
+    throw failure('revoked', { name: connection.name, at: connection.revokedAt });
   }
   return connection;
 }

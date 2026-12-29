@@ -2,7 +2,7 @@
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { remoteClient, reportError, runAction, usage } from '../../../services/min-cloud/public/min-agent.mjs';
+import { main as remoteMain, reportError, runAction, usage } from '../../../services/min-cloud/public/min-agent.mjs';
 import { createConnection, mcpConfigSnippet, redactConnection } from './auth.js';
 import { AgentGateway } from './gateway.js';
 import { createAgentHttpServer } from './http.js';
@@ -51,9 +51,9 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  if (process.env.MIN_AGENT_URL) {
-    const remote = remoteClient(process.env.MIN_AGENT_URL, requireToken());
-    console.log(JSON.stringify(await runAction(remote, argv), null, 2));
+  // Min Cloud, or any gateway in MIN_AGENT_URL, uses the same path as the standalone CLI.
+  if (process.env.MIN_AGENT_URL || command === 'connect' || command === 'status') {
+    console.log(JSON.stringify(await remoteMain(argv), null, 2));
     return;
   }
 

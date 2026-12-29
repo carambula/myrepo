@@ -5081,8 +5081,10 @@ struct AccountSheetView: View {
                 .designSystemGroupedListRow()
                 #endif
 
-                Section("Agents") {
-                    AgentSettingsLink(app: .mov, exporter: MovieAgentService.shared)
+                Section("Agent Access") {
+                    AgentSettingsLink(app: .mov, exporter: MovieAgentService.shared) {
+                        MinCloudAccountView()
+                    }
                 }
                 .designSystemGroupedListRow()
 

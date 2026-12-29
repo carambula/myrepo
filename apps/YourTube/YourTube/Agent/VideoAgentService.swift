@@ -138,7 +138,7 @@ final class VideoAgentService: AgentLibraryExporting {
     }
 
     func exportLibraryJSON() throws -> Data {
-        throw AgentKitError.notFound("Open Agents from Account while the app is running to export with live SwiftData.")
+        throw AgentKitError.notFound("Open Agent Access from Account while the app is running to export with live SwiftData.")
     }
 
     func exportLibraryJSON(context: ModelContext) throws -> Data {

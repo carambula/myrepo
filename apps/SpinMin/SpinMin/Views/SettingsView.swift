@@ -112,11 +112,18 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    AgentSettingsLink(app: .spin, exporter: SpinAgentExportAdapter(context: modelContext))
                 } header: {
                     Text("Connections")
                 } footer: {
-                    Text("Import rides from Strava or connect an agent with read or write access. Agent writes stay undoable for 7 days.")
+                    Text("Import rides from Strava.")
+                }
+
+                Section {
+                    AgentSettingsLink(app: .spin, exporter: SpinAgentExportAdapter(context: modelContext))
+                } header: {
+                    Text("Agent Access")
+                } footer: {
+                    Text("Changes made through Shortcuts stay undoable for 7 days.")
                 }
 
                 Section {

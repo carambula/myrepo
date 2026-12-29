@@ -130,7 +130,7 @@ struct AccountSheetView: View {
                 }
                 .designSystemGroupedListRow()
 
-                Section("Agents") {
+                Section("Agent Access") {
                     AgentSettingsLink(app: .vid, exporter: VideoAgentExportAdapter(context: modelContext))
                 }
                 .designSystemGroupedListRow()

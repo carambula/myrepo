@@ -1,46 +1,191 @@
 import Foundation
 
-/// Models returned by Min Cloud `POST/GET /v1/agent/connections`.
+/// How much of one app an agent may use.
+public enum AgentAccessLevel: String, Sendable, Hashable, CaseIterable {
+    case read
+    case write
+
+    public var label: String { self == .write ? "Read and write" : "Read only" }
+    var summaryLabel: String { self == .write ? "read and write" : "read" }
+}
+
+public struct AgentAppGrant: Identifiable, Hashable, Sendable {
+    public let app: AgentAppID
+    public let level: AgentAccessLevel
+
+    public var id: String { app.rawValue }
+
+    public init(app: AgentAppID, level: AgentAccessLevel) {
+        self.app = app
+        self.level = level
+    }
+
+    /// Per-app access in the order the apps are listed everywhere else.
+    static func list(scopes: [String]) -> [AgentAppGrant] {
+        let granted = Set(scopes)
+        return AgentAppID.allCases.compactMap { app in
+            if granted.contains(app.writeScope) { return AgentAppGrant(app: app, level: .write) }
+            if granted.contains(app.readScope) { return AgentAppGrant(app: app, level: .read) }
+            return nil
+        }
+    }
+
+    static func list(levels: [String: String]) -> [AgentAppGrant] {
+        AgentAppID.allCases.compactMap { app in
+            guard let raw = levels[app.rawValue], let level = AgentAccessLevel(rawValue: raw) else { return nil }
+            return AgentAppGrant(app: app, level: level)
+        }
+    }
+}
+
+/// An active agent connection, as listed by `GET /v1/agent/connections`.
 public struct AgentCloudConnection: Identifiable, Hashable, Sendable, Decodable {
     public let id: String
     public let name: String
     public let scopes: [String]
     public let createdAt: Date?
     public let lastUsedAt: Date?
-    public let revokedAt: Date?
 
-    public var isRevoked: Bool { revokedAt != nil }
-    public var canWrite: Bool { scopes.contains(where: { $0.hasSuffix(".write") }) }
-    public var permissionLabel: String { canWrite ? "Read and write" : "Read only" }
-
-    public init(
-        id: String,
-        name: String,
-        scopes: [String],
-        createdAt: Date? = nil,
-        lastUsedAt: Date? = nil,
-        revokedAt: Date? = nil
-    ) {
+    public init(id: String, name: String, scopes: [String], createdAt: Date? = nil, lastUsedAt: Date? = nil) {
         self.id = id
         self.name = name
         self.scopes = scopes
         self.createdAt = createdAt
         self.lastUsedAt = lastUsedAt
-        self.revokedAt = revokedAt
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, scopes
         case createdAt = "created_at"
         case lastUsedAt = "last_used_at"
-        case revokedAt = "revoked_at"
+    }
+
+    public var access: [AgentAppGrant] { AgentAppGrant.list(scopes: scopes) }
+
+    public func grants(_ app: AgentAppID) -> Bool {
+        scopes.contains(app.readScope) || scopes.contains(app.writeScope)
+    }
+
+    /// "mov min (read and write), pod min (read)"
+    public var accessSummary: String {
+        let parts = access.map { "\($0.app.displayName) (\($0.level.summaryLabel))" }
+        return parts.isEmpty ? "nothing" : parts.joined(separator: ", ")
+    }
+
+    /// "Connected Dec 29   Last used 10:52 AM"
+    public func statusLine(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
+        var parts: [String] = []
+        if let createdAt {
+            parts.append("Connected \(Self.dayLabel(createdAt, calendar: calendar, locale: locale))")
+        }
+        if let lastUsedAt {
+            let label = calendar.isDate(lastUsedAt, inSameDayAs: now)
+                ? Self.timeLabel(lastUsedAt, calendar: calendar, locale: locale)
+                : Self.dayLabel(lastUsedAt, calendar: calendar, locale: locale)
+            parts.append("Last used \(label)")
+        } else {
+            parts.append("Not used yet")
+        }
+        return parts.joined(separator: AgentSecurity.metadataSeparator)
+    }
+
+    static func dayLabel(_ date: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        style.locale = locale
+        return date.formatted(style)
+    }
+
+    static func timeLabel(_ date: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        var style = Date.FormatStyle.dateTime.hour().minute()
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        style.locale = locale
+        return date.formatted(style)
     }
 }
 
-public struct AgentCloudCreatedConnection: Sendable {
-    public let token: String
-    public let connection: AgentCloudConnection
-    public let warning: String?
+/// One attempt to connect an agent: a code, then a request to approve.
+public struct AgentPairing: Identifiable, Hashable, Sendable, Decodable {
+    public enum Status: String, Sendable {
+        case waiting, claimed, approved, denied, cancelled, expired
+    }
+
+    public struct Agent: Hashable, Sendable {
+        public let name: String
+        /// Four digits the agent also prints. They differ if someone else used the code.
+        public let checkNumber: String
+        public let requested: [AgentAppGrant]
+
+        public init(name: String, checkNumber: String, requested: [AgentAppGrant]) {
+            self.name = name
+            self.checkNumber = checkNumber
+            self.requested = requested
+        }
+    }
+
+    public let id: String
+    public let status: Status
+    public let expiresAt: Date?
+    /// Only present in the reply that starts the pairing.
+    public let code: String?
+    public let agent: Agent?
+    /// The active connection with the same name, which approving will replace.
+    public let replaces: AgentCloudConnection?
+    public let connection: AgentCloudConnection?
+    public let replacedCount: Int
+
+    public init(
+        id: String,
+        status: Status,
+        expiresAt: Date? = nil,
+        code: String? = nil,
+        agent: Agent? = nil,
+        replaces: AgentCloudConnection? = nil,
+        connection: AgentCloudConnection? = nil,
+        replacedCount: Int = 0
+    ) {
+        self.id = id
+        self.status = status
+        self.expiresAt = expiresAt
+        self.code = code
+        self.agent = agent
+        self.replaces = replaces
+        self.connection = connection
+        self.replacedCount = replacedCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, status, expiresAt, code, agent, replaces, connection, replaced
+    }
+
+    private struct AgentBody: Decodable {
+        let name: String
+        let checkNumber: String
+        let requested: [String: String]
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        // A status this build doesn't know is treated as over rather than as a broken reply.
+        status = Status(rawValue: try container.decode(String.self, forKey: .status)) ?? .cancelled
+        expiresAt = try container.decodeIfPresent(Date.self, forKey: .expiresAt)
+        code = try container.decodeIfPresent(String.self, forKey: .code)
+        if let body = try container.decodeIfPresent(AgentBody.self, forKey: .agent) {
+            agent = Agent(
+                name: body.name,
+                checkNumber: body.checkNumber,
+                requested: AgentAppGrant.list(levels: body.requested)
+            )
+        } else {
+            agent = nil
+        }
+        replaces = try container.decodeIfPresent(AgentCloudConnection.self, forKey: .replaces)
+        connection = try container.decodeIfPresent(AgentCloudConnection.self, forKey: .connection)
+        replacedCount = try container.decodeIfPresent(Int.self, forKey: .replaced) ?? 0
+    }
 }
 
 /// Injectable transport so unit tests can stub Min Cloud without URLSession.
@@ -65,29 +210,38 @@ public final class AgentCloudURLSessionTransport: AgentCloudHTTPPerforming {
     }
 }
 
-/// Creates, lists, and revokes Min Cloud agent connections using the user's session.
+/// The person's side of agent access: sign in, pair with a code, approve, list, revoke.
+/// The app never creates, receives or stores an agent token.
 @MainActor
 public final class AgentCloudConnectionClient {
     public enum ClientError: LocalizedError, Equatable, Sendable {
         case signedOut
         case sessionExpired
-        case network(String)
-        case http(Int, String)
+        case unreachable
+        case server(status: Int, code: String, message: String)
         case decoding
 
         public var errorDescription: String? {
             switch self {
             case .signedOut:
-                return "Sign in to Min Cloud to create agent tokens."
+                return "Sign in to Min Cloud first."
             case .sessionExpired:
-                return "Min Cloud session expired — sign in again."
-            case .network(let message):
-                return message.isEmpty ? "Could not reach Min Cloud." : message
-            case .http(_, let message):
-                return message.isEmpty ? "Request failed." : message
+                return "Signed out of Min Cloud. Sign in again."
+            case .unreachable:
+                return "Server unreachable. Try again."
+            case .server(let status, _, let message):
+                return message.isEmpty ? "Min Cloud had a problem (error \(status)). Try again." : message
             case .decoding:
-                return "Unexpected response from Min Cloud."
+                return "Min Cloud sent a reply this app doesn't understand. Update the app, then try again."
             }
+        }
+
+        public var needsSignIn: Bool {
+            self == .signedOut || self == .sessionExpired
+        }
+
+        static func from(_ error: Error) -> ClientError {
+            (error as? ClientError) ?? .unreachable
         }
     }
 
@@ -104,61 +258,56 @@ public final class AgentCloudConnectionClient {
         self.http = http ?? AgentCloudURLSessionTransport.shared
     }
 
-    public func create(name: String, apps: [AgentAppID], write: Bool) async throws -> AgentCloudCreatedConnection {
-        let body: [String: Any] = [
-            "name": name,
-            "apps": apps.map(\.rawValue),
-            "write": write
-        ]
-        let data = try await request(
-            path: "v1/agent/connections",
-            method: "POST",
-            body: body,
-            expectedStatus: 201
-        )
-        return try decodeCreated(data)
-    }
+    // MARK: - Connections
 
     public func list() async throws -> [AgentCloudConnection] {
-        let data = try await request(path: "v1/agent/connections", method: "GET")
-        do {
-            return try decoder.decode(ListResponse.self, from: data).connections
-        } catch {
-            throw ClientError.decoding
-        }
+        try decode(ListResponse.self, from: await request(path: "v1/agent/connections", method: "GET")).connections
     }
 
     public func revoke(id: String) async throws {
         _ = try await request(path: "v1/agent/connections/\(id)", method: "DELETE")
     }
 
-    /// MCP snippet that points agents at Min Cloud (requires `MIN_AGENT_URL`).
-    nonisolated public static func mcpConfig(token: String, baseURL: URL) -> String {
-        let origin = normalizedOrigin(baseURL)
-        let config: [String: Any] = [
-            "mcpServers": [
-                "min-apps": [
-                    "command": "node",
-                    "args": ["packages/agent-kit/src/cli.js", "mcp"],
-                    "env": [
-                        "MIN_AGENT_TOKEN": token,
-                        "MIN_AGENT_URL": origin
-                    ]
-                ]
-            ]
-        ]
-        let data = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
-        return data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    // MARK: - Pairing
+
+    /// Get a fresh code. Starting again cancels the last one.
+    public func startPairing() async throws -> AgentPairing {
+        try decode(AgentPairing.self, from: await request(path: "v1/agent/pairings", method: "POST"))
     }
 
-    /// Standalone CLI copy text (download `/min-agent.mjs` from Account).
-    nonisolated public static func cliSetupText(token: String, baseURL: URL) -> String {
-        let origin = normalizedOrigin(baseURL)
-        return """
-        Download min-agent.mjs from Min Cloud Account, then:
+    public func pairing(id: String) async throws -> AgentPairing {
+        try decode(AgentPairing.self, from: await request(path: "v1/agent/pairings/\(id)", method: "GET"))
+    }
 
-        MIN_AGENT_TOKEN=\(token) MIN_AGENT_URL=\(origin) node min-agent.mjs whoami
-        """
+    /// Approve with the chosen access. Min Cloud refuses more than the agent asked for.
+    public func approve(id: String, grants: [AgentAppGrant]) async throws -> AgentPairing {
+        let levels = Dictionary(uniqueKeysWithValues: grants.map { ($0.app.rawValue, $0.level.rawValue) })
+        let data = try await request(
+            path: "v1/agent/pairings/\(id)/approve",
+            method: "POST",
+            body: ["grants": levels]
+        )
+        return try decode(AgentPairing.self, from: data)
+    }
+
+    /// Deny a request, or cancel a code nobody has used. Either way the code is dead.
+    public func deny(id: String) async throws {
+        _ = try await request(path: "v1/agent/pairings/\(id)/deny", method: "POST")
+    }
+
+    // MARK: - Account
+
+    public func signIn(email: String, password: String) async throws {
+        try await openSession(path: "v1/auth/login", body: ["email": email, "password": password])
+    }
+
+    public func createAccount(email: String, password: String) async throws {
+        try await openSession(path: "v1/auth/register", body: ["email": email, "password": password])
+    }
+
+    public func signOut() async {
+        _ = try? await request(path: "v1/auth/logout", method: "POST")
+        session.clearSession()
     }
 
     // MARK: - Private
@@ -167,83 +316,67 @@ public final class AgentCloudConnectionClient {
         let connections: [AgentCloudConnection]
     }
 
-    private struct CreatedResponse: Decodable {
-        let token: String
-        let connection: CreatedConnectionBody
-        let warning: String?
-    }
-
-    private struct CreatedConnectionBody: Decodable {
-        let id: String
-        let name: String
-        let userId: String?
-        let scopes: [String]
-    }
-
-    private var decoder: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            if let date = try? container.decode(Date.self) {
-                return date
-            }
-            let raw = try container.decode(String.self)
-            if let date = ISO8601DateFormatter().date(from: raw) {
-                return date
-            }
-            let fractional = ISO8601DateFormatter()
-            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = fractional.date(from: raw) {
-                return date
-            }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid date: \(raw)")
+    private struct SessionResponse: Decodable {
+        struct User: Decodable {
+            let email: String?
+            let handle: String?
         }
-        return decoder
+        struct Session: Decodable {
+            let token: String
+        }
+        let user: User
+        let session: Session
     }
 
-    nonisolated private static func normalizedOrigin(_ baseURL: URL) -> String {
-        baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    private func openSession(path: String, body: [String: Any]) async throws {
+        let data = try await request(path: path, method: "POST", body: body, authorized: false)
+        let opened = try decode(SessionResponse.self, from: data)
+        session.storeSession(token: opened.session.token, handle: opened.user.handle, email: opened.user.email)
     }
 
-    private func decodeCreated(_ data: Data) throws -> AgentCloudCreatedConnection {
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         do {
-            let decoded = try decoder.decode(CreatedResponse.self, from: data)
-            let connection = AgentCloudConnection(
-                id: decoded.connection.id,
-                name: decoded.connection.name,
-                scopes: decoded.connection.scopes,
-                createdAt: Date(),
-                lastUsedAt: nil,
-                revokedAt: nil
-            )
-            return AgentCloudCreatedConnection(
-                token: decoded.token,
-                connection: connection,
-                warning: decoded.warning
-            )
+            return try Self.decoder.decode(type, from: data)
         } catch {
             throw ClientError.decoding
         }
     }
 
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = fractional.date(from: raw) ?? ISO8601DateFormatter().date(from: raw) {
+                return date
+            }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid date: \(raw)")
+        }
+        return decoder
+    }()
+
     private func request(
         path: String,
         method: String,
         body: [String: Any]? = nil,
-        expectedStatus: Int? = nil
+        authorized: Bool = true
     ) async throws -> Data {
-        guard let token = session.sessionToken, !token.isEmpty else {
-            throw ClientError.signedOut
-        }
-        let origin = Self.normalizedOrigin(session.baseURL)
+        let origin = session.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(origin)/\(path)") else {
-            throw ClientError.network("Could not reach Min Cloud.")
+            throw ClientError.unreachable
         }
 
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if authorized {
+            guard let token = session.sessionToken, !token.isEmpty else {
+                throw ClientError.signedOut
+            }
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -254,32 +387,31 @@ public final class AgentCloudConnectionClient {
         do {
             (data, response) = try await http.data(for: request)
         } catch {
-            throw ClientError.network(error.localizedDescription)
+            throw ClientError.unreachable
         }
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw ClientError.network("Could not reach Min Cloud.")
+        guard let reply = response as? HTTPURLResponse else {
+            throw ClientError.unreachable
         }
-        if httpResponse.statusCode == 401 {
+        if authorized, reply.statusCode == 401 {
             throw ClientError.sessionExpired
         }
-        let ok: Bool
-        if let expectedStatus {
-            ok = httpResponse.statusCode == expectedStatus
-        } else {
-            ok = (200..<300).contains(httpResponse.statusCode)
-        }
-        guard ok else {
-            throw ClientError.http(httpResponse.statusCode, message(from: data))
+        guard (200..<300).contains(reply.statusCode) else {
+            let (code, message) = Self.failure(from: data)
+            throw ClientError.server(status: reply.statusCode, code: code, message: message)
         }
         return data
     }
 
-    private func message(from data: Data) -> String {
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let message = json["message"] as? String, !message.isEmpty { return message }
-            if let error = json["error"] as? String, !error.isEmpty { return error }
+    /// Agent routes send `{error: code, message: sentence}`; account routes send `{error: sentence}`.
+    /// Anything else, such as a proxy's error page, is not worth showing.
+    private static func failure(from data: Data) -> (code: String, message: String) {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ("", "")
         }
-        return String(data: data, encoding: .utf8) ?? ""
+        let error = json["error"] as? String ?? ""
+        if let message = json["message"] as? String, !message.isEmpty {
+            return (error, message)
+        }
+        return ("", error)
     }
 }

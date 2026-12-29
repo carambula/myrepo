@@ -2118,7 +2118,7 @@ private struct AccountSheetView: View {
                 }
                 .designSystemGroupedListRow()
 
-                Section("Agents") {
+                Section("Agent Access") {
                     AgentSettingsLink(app: .cyc, exporter: CyclingAgentService.shared)
                 }
                 .designSystemGroupedListRow()

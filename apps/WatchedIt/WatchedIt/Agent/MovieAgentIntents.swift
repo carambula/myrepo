@@ -67,7 +67,7 @@ struct ListWatchedItMoviesIntent: AppIntent {
 
 struct SaveMovieInWatchedItIntent: AppIntent {
     static var title: LocalizedStringResource = "Save Movie in WatchedIt"
-    static var description = IntentDescription("Adds a movie to your saved list. Undo from Account, Agents.")
+    static var description = IntentDescription("Adds a movie to your saved list. Undo from Account, Agent Access.")
     static var openAppWhenRun = false
 
     @Parameter(title: "Movie")
@@ -87,7 +87,7 @@ struct SaveMovieInWatchedItIntent: AppIntent {
 
 struct MarkMovieRewatchedIntent: AppIntent {
     static var title: LocalizedStringResource = "Mark Movie Rewatched in WatchedIt"
-    static var description = IntentDescription("Marks a movie as rewatched. Undo from Account, Agents.")
+    static var description = IntentDescription("Marks a movie as rewatched. Undo from Account, Agent Access.")
     static var openAppWhenRun = false
 
     @Parameter(title: "Movie")

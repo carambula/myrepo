@@ -122,8 +122,10 @@ struct AccountSheetView: View {
                 }
                 .listRowBackground(DesignSystem.Colors.groupedListCardBackground)
 
-                Section("Agents") {
-                    AgentSettingsLink(app: .pod, exporter: PodcastAgentService.shared)
+                Section("Agent Access") {
+                    AgentSettingsLink(app: .pod, exporter: PodcastAgentService.shared) {
+                        MinCloudAccountView()
+                    }
                 }
                 .listRowBackground(DesignSystem.Colors.groupedListCardBackground)
 

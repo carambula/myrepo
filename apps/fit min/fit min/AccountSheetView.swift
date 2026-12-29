@@ -150,7 +150,7 @@ struct AccountSheetView: View {
                 }
                 .designSystemGroupedListRow()
 
-                Section("Agents") {
+                Section("Agent Access") {
                     AgentSettingsLink(app: .fit, exporter: TimerAgentExportAdapter(context: modelContext))
                 }
                 .designSystemGroupedListRow()

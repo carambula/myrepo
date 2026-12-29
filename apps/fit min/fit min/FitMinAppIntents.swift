@@ -117,7 +117,7 @@ struct ListFitMinTimersIntent: AppIntent {
 
 struct CreateFitMinTimerIntent: AppIntent {
     static var title: LocalizedStringResource = "Create Fit Min Timer"
-    static var description = IntentDescription("Creates an interval timer. Reversible for 7 days from Account, Agents.")
+    static var description = IntentDescription("Creates an interval timer. Reversible for 7 days from Account, Agent Access.")
     static var openAppWhenRun = false
 
     @Parameter(title: "Title")

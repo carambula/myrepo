@@ -36,7 +36,7 @@ struct ListFollowedPodcastsIntent: AppIntent {
 
 struct UnfollowPodcastInPodLinkIntent: AppIntent {
     static var title: LocalizedStringResource = "Unfollow Podcast in PodLink"
-    static var description = IntentDescription("Removes a followed show. Reversible for 7 days from Account, Agents.")
+    static var description = IntentDescription("Removes a followed show. Reversible for 7 days from Account, Agent Access.")
     static var openAppWhenRun = false
 
     @Parameter(title: "Podcast")

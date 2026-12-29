@@ -5,11 +5,13 @@ description: Use the scoped Min Cloud CLI for a user's movies, podcasts, video s
 
 # Min apps agent CLI
 
-Use the user's `MIN_AGENT_TOKEN` from the runtime. Never print it or ask for account credentials. If missing, direct the human to Min Cloud Account → Agent access to issue a scoped connection and configure their secret store.
+Run `status` first. It says whether this agent is connected, as whom, and to which apps. If it is not connected, ask the human for a code from any min app (Settings, Agent Access, Connect an agent), run `connect CODE --name <your name>`, and tell them the four-digit check number it prints so they can approve. Never ask for account credentials or a token, and never print the saved one. A runtime that injects `MIN_AGENT_TOKEN` still works and overrides the saved connection.
 
-Run the standalone Node client from this repo or the user's downloaded `min-agent.mjs`. It defaults to Min Cloud. Only use `MIN_AGENT_URL` for a gateway the human selected.
+Run the standalone Node client from this repo or the user's downloaded `min-agent.mjs`. It defaults to Min Cloud. Only use `MIN_AGENT_URL` for a gateway the human selected. When a command fails, relay its `message` and `hint` as written; they say what failed and what to do next.
 
 ```bash
+node services/min-cloud/public/min-agent.mjs status
+node services/min-cloud/public/min-agent.mjs connect K7QM-2XRP --name Tobo
 node services/min-cloud/public/min-agent.mjs whoami
 node services/min-cloud/public/min-agent.mjs catalog
 node services/min-cloud/public/min-agent.mjs describe set_movie_saved
@@ -27,7 +29,7 @@ Base URL (reachable from a VM):
 
 `https://min-cloud-production.up.railway.app`
 
-Use a token issued by the target gateway. Local, on-device and cloud tokens are distinct.
+Use the connection made for the target gateway. A Min Cloud connection and a local gateway token are not interchangeable.
 
 ## List tools
 

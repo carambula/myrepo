@@ -58,7 +58,7 @@ Deep-link schemes: `movmin://`, `podmin://`, `vidmin://`, `cycmin://`, `spinmin:
 |---|---|
 | `packages/design-system` | JS tokens + generated native artifacts (`native/`) + **MinAppKit** Swift package (spacing, Ideas & bugs, rage shake). |
 | `packages/design-studio` | Token / theme browser. `npm run studio` → http://localhost:3100 |
-| `packages/agent-kit` | MCP + loopback HTTP gateway. Tokens `minagt_…`. Writes undoable 7 days. |
+| `packages/agent-kit` | Agent protocol, docs and tests, plus a local MCP + loopback HTTP gateway for development. Writes undoable 7 days. |
 | `services/min-cloud` | Railway API + admin + web hub for mov/pod (catalog, jobs, accounts, social, notifications, feedback, agent HTTP). |
 | `src/onboarding` | Shared web onboarding helpers (legacy web surface). |
 
@@ -79,7 +79,7 @@ Rules live in `apps/WatchedIt/Docs/DATA_CONTRACT.md` and `PODCAST_INGEST_PARITY_
 - Live: https://min-cloud-production.up.railway.app
 - Admin: `/admin` (needs `ADMIN_TOKEN`)
 - Health: `/health`
-- Agent HTTP (VM-reachable): `GET /tools`, `POST /invoke` with `Authorization: Bearer minagt_…`
+- Agent HTTP (VM-reachable): `GET /tools`, `POST /invoke`. Agents use the CLI at `/min-agent.mjs`, which connects with a one-time code and sends its own token.
 - Project: https://railway.com/project/eb333f4f-f09f-4ed8-9cfc-eaf4a66f09cf
 
 Local:
@@ -97,7 +97,15 @@ Clients read `UserDefaults` / settings key `mincloud.baseURL` (default productio
 
 ### Agents
 
-Every min app is agent-ready (read/write + undo). On-device: **Account → Agents**. Remote: Min Cloud `/tools` + `/invoke`, or local `packages/agent-kit` `serve` on `127.0.0.1:4732`. Skill for VM agents: `.cursor/skills/min-apps-agent/SKILL.md`.
+Every min app is agent-ready (read/write + undo). Connecting was rebuilt in December 2026, starting with [#218](https://github.com/carambula/myrepo/pull/218):
+
+- **Connecting.** In any app: Settings → **Agent Access** → **Connect an agent** (or Account on the Min Cloud website). The person gets a one-time code, the agent runs `min-agent connect CODE`, the person checks a four-digit number and approves per app. Nobody sees or copies a token: the CLI makes it up and Min Cloud stores only a hash. One connection covers every app approved, and connecting again under the same name replaces the old one.
+- **No other way in for a person.** Min Cloud has no endpoint that hands a signed-in person a token. Still there for operators: `MIN_AGENT_TOKEN` for runtimes that inject one, the bootstrap connection, and the admin-only `POST /v1/admin/agent/connections`.
+- **Libraries.** mov and pod are the real Min Cloud records. vid, cyc, spin and fit live on the device, so agents read a copy that the app uploads (`AgentSnapshotUploader`) while a connected agent has access. Reads carry `snapshot.refreshedAt`. What an agent changes in a copy never reaches the device.
+- **Failures.** Every agent error is a sentence in `message` with a `reason` and usually a `hint`. The table is in `packages/agent-kit/README.md`.
+- **Code.** Server: `services/min-cloud/src/lib/agent-pairing.ts`, `agent.ts`, `routes/agent.ts`. CLI: `services/min-cloud/public/min-agent.mjs`. Apps: `packages/design-system/swift/Sources/MinAppKit/Agent/`, where `AgentPairingModel` holds the flow and the views only render it.
+- **Tests.** `services/min-cloud/test/agent*.test.ts` drive the real CLI against Postgres. MinAppKit's agent tests run in CI on macOS; the Foundation-only ones also run on Linux with a Swift toolchain.
+- Skill for VM agents: `.cursor/skills/min-apps-agent/SKILL.md`. The local `packages/agent-kit` gateway on `127.0.0.1:4732` is a separate development tool with its own tokens.
 
 Same actions are also App Intents (Siri / Shortcuts).
 
@@ -130,7 +138,7 @@ open apps/SpinMin/SpinMin.xcodeproj
 
 Xcode 16+, iOS 17+. Cloud agents cannot sign or run the iOS apps here; verify Swift/TS tests and Min Cloud instead, then note what still needs a device.
 
-CI (`.github/workflows/ci.yml`) only builds **SpinMin** on macOS. Do not assume a green CI means mov/pod compiled.
+CI (`.github/workflows/ci.yml`) runs the MinAppKit tests, builds and tests **SpinMin**, and builds the other five apps (mov min for iOS and tvOS) on macOS. A green CI means they compiled, not that anyone tapped through them.
 
 ---
 
@@ -238,7 +246,7 @@ Lots of `origin/cursor/…` branches are merged leftovers. Do not treat a remote
 - Do not put submitter name/email on GitHub issues. Use Min Cloud `GET /internal/feedback/{id}`.
 - UI work: 24pt content / 16pt chrome; three spaces in metadata; 2-column flexible grids only.
 - After token edits in `packages/design-system/src/tokens/`, run `npm run build` so `native/` Swift/Kotlin/XML update.
-- Do not commit secrets. Admin token and agent tokens live in Railway / device keychain.
+- Do not commit secrets. The admin token and the bootstrap agent token live in Railway. An agent's own token lives only in that agent's credentials file; no app or web page shows one.
 - Prefer Min Cloud + tests for verification in this VM. Say so if a flow still needs Xcode on a phone.
 
 ### Pointers

@@ -110,19 +110,30 @@ test("standalone CLI against the agent router and PostgreSQL", { skip: !database
   assert.equal((await client.call("whoami", {})).snapshots.fit.refreshedAt, null);
   const sent = await request(owner, snapshot, "PUT", { timers: [{ title: "Test" }] });
   assert.equal(sent.status, 200);
-  const { refreshedAt } = await sent.json();
-  assert.ok(Date.now() - Date.parse(refreshedAt) < 60_000);
+  const first = await sent.json();
+  assert.equal(first.changed, true);
+  assert.ok(Date.now() - Date.parse(first.refreshedAt) < 60_000);
   const listed = await run("fit", "list-timers");
   const timer = listed.timers[0];
   assert.ok(timer.id);
-  assert.deepEqual(listed.snapshot, { refreshedAt });
+  assert.deepEqual(listed.snapshot, { refreshedAt: first.refreshedAt });
   assert.equal((await run("mov", "list-movies")).snapshot, undefined);
   assert.equal((await run("fit", "start-timer", "--id", timer.id)).storage, "snapshot");
   // An agent's own write changes the copy but not when the device last sent it.
   const who = await client.call("whoami", {});
-  assert.equal(who.snapshots.fit.refreshedAt, refreshedAt);
+  assert.equal(who.snapshots.fit.refreshedAt, first.refreshedAt);
   assert.match(who.snapshots.vid.note, /no copy of vid min yet/);
   assert.equal(who.snapshots.mov, undefined);
+  // The device sending the same library again confirms the copy; the agent's change and its undo stay.
+  const again = await (await request(owner, snapshot, "PUT", { library: { timers: [{ title: "Test", id: timer.id }] } })).json();
+  assert.equal(again.changed, true);
+  const started = await run("fit", "start-timer", "--id", timer.id);
+  const confirmed = await (await request(owner, snapshot, "PUT", { timers: [{ id: timer.id, title: "Test" }] })).json();
+  assert.equal(confirmed.changed, false);
+  assert.ok(Date.parse(confirmed.refreshedAt) >= Date.parse(again.refreshedAt));
+  assert.equal((await run("fit", "list-timers")).snapshot.refreshedAt, confirmed.refreshedAt);
+  assert.equal((await run("undo", "--undo-id", started.undoId)).ok, true);
+  const refreshedAt = confirmed.refreshedAt;
   const { statusForToken } = await import("../src/lib/agent.js");
   const status = await statusForToken(writer.token);
   assert.equal(new Date(status.snapshots.fit.refreshedAt).toISOString(), refreshedAt);

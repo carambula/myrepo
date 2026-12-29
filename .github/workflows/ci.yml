@@ -6,6 +6,11 @@ on:
     branches:
       - master
 
+# A newer push to a pull request replaces the run for the older one, so macOS runners are not spent on stale commits.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   agent-cli:
     name: Min app agent parity

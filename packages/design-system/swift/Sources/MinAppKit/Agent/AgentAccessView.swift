@@ -294,7 +294,9 @@ public struct AgentAccessView: View {
 
     private func sendLibrary(force: Bool = false) async {
         guard sendsLibraryCopy, let exporter, model.hasLoaded, !model.needsSignIn else { return }
-        await uploader.sync(exporter: exporter, connections: model.connections, force: force)
+        // A list that failed to load is not a list of nobody; let the uploader find out for itself.
+        let known = model.listProblem == nil ? model.connections : nil
+        await uploader.sync(exporter: exporter, connections: known, force: force)
     }
 }
 

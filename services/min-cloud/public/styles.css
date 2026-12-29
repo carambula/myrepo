@@ -253,7 +253,10 @@ label {
   font-size: 16px;
   color: var(--text);
 }
-#agentList .row { overflow-wrap: anywhere; }
+#agentList .row { overflow-wrap: anywhere; align-items: flex-start; }
+#agentList .row > div { flex: 1; min-width: 0; }
+#agentList .row > button { flex: 0 0 auto; }
+#pairGrants { max-width: 30rem; }
 #snapshotForm { margin-top: var(--space-md); }
 
 .feed {

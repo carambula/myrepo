@@ -144,9 +144,28 @@ async function refreshAgents() {
   }
 }
 
+// "Last used" changes while this page sits open next to the agent's terminal.
+let agentRefreshTimers = [];
+const refreshAgentsSoon = () => {
+  agentRefreshTimers.forEach(clearTimeout);
+  agentRefreshTimers = [3000, 10000].map(delay => setTimeout(refreshAgents, delay));
+};
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && token()) refreshAgents();
+});
+window.addEventListener("focus", () => {
+  if (token()) refreshAgents();
+});
+
 // Pairing: show a code, wait for the agent to claim it, then approve per app.
 let pairing = null;
 let pairingTimer;
+const waitingLabel = expiresAt => ["Waiting for your agent", `${timeLeft(expiresAt)} left`].join(separator);
+setInterval(() => {
+  if (pairing?.expiresAt && !pairing.claimed && !pairing.failures) {
+    el("pairWaiting").textContent = waitingLabel(pairing.expiresAt);
+  }
+}, 1000);
 
 const showPairingStep = step => {
   el("agentPairing").classList.toggle("hidden", !step);
@@ -209,13 +228,15 @@ async function pollPairing() {
     if (pairing !== watching) return;
     watching.failures = 0;
     if (current.status === "waiting") {
-      el("pairWaiting").textContent = ["Waiting for your agent", `${timeLeft(current.expiresAt)} left`].join(separator);
+      watching.expiresAt = current.expiresAt;
+      el("pairWaiting").textContent = waitingLabel(current.expiresAt);
     } else if (current.status === "claimed") {
       if (!watching.claimed) showApproval(current);
       watching.claimed = true;
     } else if (current.status === "approved") {
       stopPairing();
       toast(`${current.agent.name} connected`);
+      refreshAgentsSoon();
       return refreshAgents();
     } else if (current.status === "expired") {
       return endPairing(watching.claimed ? "That request expired before it was approved." : "That code expired. Codes last 10 minutes.");
@@ -236,10 +257,10 @@ async function startPairing() {
   button.disabled = true;
   try {
     const started = await agentApi(pairingPath, { method: "POST" });
-    pairing = { id: started.id };
+    pairing = { id: started.id, expiresAt: started.expiresAt };
     el("pairCodeValue").textContent = started.code;
     el("pairCommand").textContent = `node min-agent.mjs connect ${location.origin}/connect#${started.code}`;
-    el("pairWaiting").textContent = ["Waiting for your agent", `${timeLeft(started.expiresAt)} left`].join(separator);
+    el("pairWaiting").textContent = waitingLabel(started.expiresAt);
     showPairingStep("pairCode");
     pairingTimer = setTimeout(pollPairing, 2000);
   } catch (error) {
@@ -288,6 +309,7 @@ el("pairApprove").addEventListener("submit", async event => {
     const approved = await agentApi(`${pairingPath}/${current.id}/approve`, { method: "POST", body: JSON.stringify({ grants }) });
     stopPairing();
     toast(approved.replaced ? `${approved.agent.name} reconnected` : `${approved.agent.name} connected`);
+    refreshAgentsSoon();
     await refreshAgents();
   } catch (error) {
     toast(error.message);

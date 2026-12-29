@@ -101,18 +101,6 @@
               </div>
             </div>
             <p class="meta">Your agent needs Node 18 or later and the <a href="/min-agent.mjs" download>Node CLI</a>. <code>node min-agent.mjs status</code> shows what it can use.</p>
-            <details>
-              <summary>Import an app snapshot</summary>
-              <form id="snapshotForm" class="stack">
-                <p class="meta">Current apps send their library themselves, so you only need this with an older build. There, open Account, Agents and copy the library JSON. Import replaces the supplied collections and expires previous undo records for that app.</p>
-                <label>App<select name="app">
-                  <option value="vid">vid min</option><option value="cyc">cyc min</option>
-                  <option value="spin">spin min</option><option value="fit">fit min</option>
-                </select></label>
-                <label>Library JSON<textarea name="library" rows="4" required spellcheck="false"></textarea></label>
-                <button type="submit" class="secondary">Replace snapshot</button>
-              </form>
-            </details>
           </section>
           <button id="logoutBtn" class="secondary">Sign out</button>
         </div>

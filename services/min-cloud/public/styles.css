@@ -257,7 +257,6 @@ label {
 #agentList .row > div { flex: 1; min-width: 0; }
 #agentList .row > button { flex: 0 0 auto; }
 #pairGrants { max-width: 30rem; }
-#snapshotForm { margin-top: var(--space-md); }
 
 .feed {
   margin-top: var(--space-xl);

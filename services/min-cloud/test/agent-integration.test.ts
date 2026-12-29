@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -50,20 +50,32 @@ test("standalone CLI against the agent router and PostgreSQL", { skip: !database
   });
   const connections = "/v1/agent/connections";
   const apps = ["mov", "pod", "vid", "cyc", "spin", "fit"];
-  const mint = async (session: string, apps: string[], write: boolean) => {
-    const response = await request(session, connections, "POST", { apps, write });
-    assert.equal(response.status, 201);
-    return response.json();
+  // Connect the way an agent does: the person gets a code, the agent claims it with the hash
+  // of a token it made up, and the person approves. There is no other way to get a connection.
+  const mint = async (session: string, name: string, apps: string[], write: boolean) => {
+    const started = await (await request(session, "/v1/agent/pairings", "POST")).json();
+    const token = `minagt_${randomBytes(32).toString("base64url")}`;
+    const claim = await fetch(`${base}/v1/agent/pair/claim`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: started.code, name, apps, write, tokenHash: createHash("sha256").update(token).digest("hex")
+      })
+    });
+    assert.equal(claim.status, 200);
+    const grants = Object.fromEntries(apps.map(app => [app, write ? "write" : "read"]));
+    const approved = await request(session, `/v1/agent/pairings/${started.id}/approve`, "POST", { grants });
+    assert.equal(approved.status, 200);
+    return { token, connection: (await approved.json()).connection };
   };
-  assert.equal((await request(owner, connections, "POST", { apps: [] })).status, 400);
-  const writer = await mint(owner, apps, true);
-  const reader = await mint(owner, ["mov"], false);
-  const otherAgent = await mint(other, apps, true);
+  // Min Cloud no longer hands a token to anyone, signed in or not.
+  assert.equal((await request(owner, connections, "POST", { apps: ["mov"] })).status, 404);
+  const writer = await mint(owner, "Writer", apps, true);
+  const reader = await mint(owner, "Reader", ["mov"], false);
+  const otherAgent = await mint(other, "Writer", apps, true);
   const client = remoteClient(base, writer.token);
   const read = remoteClient(base, reader.token);
   const otherClient = remoteClient(base, otherAgent.token);
   const run = (...argv: string[]) => runAction(client, argv);
-  // Guard: a connection created via POST /v1/agent/connections must authenticate.
   const { listToolsForToken } = await import("../src/lib/agent.js");
   const tools = await listToolsForToken(writer.token);
   assert.equal(tools.ok, true);
@@ -74,7 +86,9 @@ test("standalone CLI against the agent router and PostgreSQL", { skip: !database
     fileURLToPath(new URL("../public/min-agent.mjs", import.meta.url)), "catalog", "mov"
   ], { env: { MIN_AGENT_TOKEN: reader.token, MIN_AGENT_URL: base } });
   assert.ok(JSON.parse(stdout).tools.every(tool => tool.kind === "read" && tool.app === "mov"));
-  assert.equal((await request(writer.token, connections, "POST", {})).status, 401);
+  // An agent's token manages nothing: it cannot list connections or start a code.
+  assert.equal((await request(writer.token, connections)).status, 401);
+  assert.equal((await request(writer.token, "/v1/agent/pairings", "POST")).status, 401);
   assert.equal((await request(other, `${connections}/${writer.connection.id}`, "DELETE")).status, 404);
   assert.equal((await request(owner, connections).then(r => r.text())).includes(writer.token), false);
   assert.ok((await read.catalog()).every(tool => tool.kind === "read" && (!tool.app || tool.app === "mov")));

@@ -149,20 +149,6 @@ router.put("/v1/agent/snapshots/:app", requireUser, async (req, res) => {
   }
 });
 
-router.post("/v1/agent/connections", requireUser, async (req, res) => {
-  try {
-    const created = await createAgentConnection({
-      userId: owner(req),
-      apps: req.body?.apps,
-      write: req.body?.write,
-      name: typeof req.body?.name === "string" ? req.body.name : "VM agent"
-    });
-    res.set("Cache-Control", "no-store").status(201).json(created);
-  } catch (error) {
-    fail(res, error);
-  }
-});
-
 router.post("/v1/admin/agent/connections", requireAdmin, async (req, res) => {
   try {
     const email = String(req.body?.email || "").trim().toLowerCase();

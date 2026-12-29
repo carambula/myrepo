@@ -1,17 +1,23 @@
 import Foundation
 
-/// Supplies the signed-in Min Cloud session used to create and manage agent tokens.
-/// Host apps can inject a custom provider; the default reads the same UserDefaults
-/// keys mov/pod already write (`mincloud.token`, `mincloud.baseURL`).
+/// The signed-in Min Cloud account the app uses to manage agent access.
 ///
-/// Marked `@MainActor` so it matches apps that use `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`
-/// (WatchedIt, PodLink, fit min, YourTube, Cyclismo).
+/// The default reads and writes the `UserDefaults` keys mov min and pod min already use,
+/// so their own account screens and the shared sign-in screen agree.
+///
+/// `@MainActor` so it matches apps built with `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`.
 @MainActor
 public protocol AgentCloudSessionProviding: AnyObject {
-    var isSignedIn: Bool { get }
     var sessionToken: String? { get }
     var baseURL: URL { get }
-    var accountURL: URL { get }
+    /// What to call the signed-in account on screen, such as its email.
+    var accountLabel: String? { get }
+    func storeSession(token: String, handle: String?, email: String?)
+    func clearSession()
+}
+
+public extension AgentCloudSessionProviding {
+    var isSignedIn: Bool { sessionToken != nil }
 }
 
 @MainActor
@@ -19,6 +25,8 @@ public final class AgentCloudUserDefaultsSession: AgentCloudSessionProviding {
     public static let shared = AgentCloudUserDefaultsSession()
 
     public static let tokenKey = "mincloud.token"
+    public static let handleKey = "mincloud.handle"
+    public static let emailKey = "mincloud.email"
     public static let baseURLKey = "mincloud.baseURL"
 
     public static let defaultBaseURL = URL(string: "https://min-cloud-production.up.railway.app")!
@@ -29,17 +37,16 @@ public final class AgentCloudUserDefaultsSession: AgentCloudSessionProviding {
         self.defaults = defaults
     }
 
-    public var isSignedIn: Bool {
-        sessionToken != nil
+    public var sessionToken: String? {
+        nonEmpty(Self.tokenKey)
     }
 
-    public var sessionToken: String? {
-        let value = defaults.string(forKey: Self.tokenKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (value?.isEmpty == false) ? value : nil
+    public var accountLabel: String? {
+        nonEmpty(Self.emailKey) ?? nonEmpty(Self.handleKey).map { "@\($0)" }
     }
 
     public var baseURL: URL {
-        if let raw = defaults.string(forKey: Self.baseURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let raw = nonEmpty(Self.baseURLKey),
            let url = URL(string: raw),
            let scheme = url.scheme,
            scheme == "http" || scheme == "https" {
@@ -48,9 +55,20 @@ public final class AgentCloudUserDefaultsSession: AgentCloudSessionProviding {
         return Self.defaultBaseURL
     }
 
-    public var accountURL: URL {
-        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        components?.fragment = "account"
-        return components?.url ?? baseURL
+    public func storeSession(token: String, handle: String?, email: String?) {
+        defaults.set(token, forKey: Self.tokenKey)
+        defaults.set(handle, forKey: Self.handleKey)
+        defaults.set(email, forKey: Self.emailKey)
+    }
+
+    public func clearSession() {
+        for key in [Self.tokenKey, Self.handleKey, Self.emailKey] {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    private func nonEmpty(_ key: String) -> String? {
+        let value = defaults.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (value?.isEmpty == false) ? value : nil
     }
 }

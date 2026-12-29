@@ -21,7 +21,7 @@ node services/min-cloud/public/min-agent.mjs mov list-movies --query Heat
 - Use `read <action>` or `<app> <action>` with typed flags or `--json -` for stdin. Page `nextOffset` into `--offset` until null. `read export_<app>_library` returns a complete stored snapshot of one granted app.
 - Read first, choose a stable id, and use `write <action>` only for changes the user requested. Ask when ambiguous. `--confirm true` needs explicit approval for destructive deletes.
 - Read back the result and keep the `undoId` for `undo --undo-id ID`. On a timeout check `audit`, `history` and current state before retrying a write.
-- `mov` and `pod` use Min Cloud library records. Listening history tracks agent-recorded listens. `vid`, `cyc`, `spin` and `fit` use per-user snapshots; clearly say when a change affects only the snapshot. A snapshot timer is not running on the phone. Do not treat empty snapshots as proof the device library is empty.
+- `mov` and `pod` use Min Cloud library records. Listening history tracks agent-recorded listens. `vid`, `cyc`, `spin` and `fit` are copies the app sends from the device when it is opened. Each read carries `snapshot.refreshedAt`, and `status` lists it per app; say how old the copy is when that matters. `refreshedAt: null` means no copy has arrived: relay the `note`, ask the human to open that app while signed in to Min Cloud, and never report the library as empty. Clearly say when a change affects only the copy. A timer started in the copy is not running on the phone.
 
 ## HTTP fallback
 

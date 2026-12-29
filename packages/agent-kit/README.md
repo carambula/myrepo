@@ -40,7 +40,9 @@ node min-agent.mjs undo --undo-id "$UNDO_ID"
 
 ## What changes
 
-`source` identifies the server or `local`. On Min Cloud, `storage: "cloud"` uses the account's movie and podcast tables. Podcast listening history is the account’s agent history, not a live read of the player. `storage: "snapshot"` uses a separate per-user library for each of the other four apps. To seed it, choose **Agent Access → Copy library JSON** on the device, then **Import an app snapshot** in Min Cloud Account. Import replaces only supplied collections and expires prior undo records for that app. Snapshots start empty. They do **not** sync to devices, trigger playback or start physical timers.
+`source` identifies the server or `local`. On Min Cloud, `storage: "cloud"` uses the account's movie and podcast tables. Podcast listening history is the account’s agent history, not a live read of the player. `storage: "snapshot"` is a copy of the device's library for each of the other four apps. The app sends the copy itself when it is opened or closed, while the person is signed in to Min Cloud and a connected agent has access to that app. Nothing is sent otherwise.
+
+Every read of a copy carries `snapshot.refreshedAt`, and `whoami` and `status` list it per app under `snapshots`. `refreshedAt: null` comes with a `note` and means no device has sent a copy yet, so an empty result says nothing about the device. A new copy from the device replaces the old one, including what agents changed in it, and expires undo records for that app. Sending the same library again only moves `refreshedAt`. Changes to a copy do **not** sync to devices, trigger playback or start physical timers.
 
 | App | Tools |
 |-----|--------|
@@ -132,10 +134,10 @@ node packages/agent-kit/src/cli.js init --name "Movies" --apps mov,pod
 
 ## Library import
 
-On-device apps can copy a library snapshot from **Account → Agents**. Import it into the Mac gateway:
+The Mac gateway reads a library file. Export one from Min Cloud with `node min-agent.mjs read export_fit_library`, then import it:
 
 ```bash
-node packages/agent-kit/src/cli.js import-library ~/Downloads/mov-min-library.json
+node packages/agent-kit/src/cli.js import-library ~/Downloads/fit-min-library.json
 ```
 
 ## Security

@@ -39,7 +39,8 @@ jobs:
 
   minappkit:
     name: MinAppKit tests
-    runs-on: macos-15
+    # Intel for the reason given on the SpinMin job below.
+    runs-on: macos-15-intel
     defaults:
       run:
         working-directory: packages/design-system/swift
@@ -69,7 +70,8 @@ jobs:
 
   apps:
     name: Build apps
-    runs-on: macos-15
+    # Intel for the reason given on the SpinMin job below.
+    runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

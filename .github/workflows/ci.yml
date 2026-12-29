@@ -32,6 +32,85 @@ jobs:
         env:
           MIN_AGENT_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
+  minappkit:
+    name: MinAppKit tests
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: packages/design-system/swift
+    steps:
+      - uses: actions/checkout@v4
+
+      # The apps build with the iOS 26 SDK. SpinMin below covers the runner's default Xcode.
+      - name: Select Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+
+      - name: Select iPhone simulator
+        id: sim
+        run: |
+          DESTINATION="$(python3 "$GITHUB_WORKSPACE/.github/scripts/iphone_simulator.py")"
+          echo "Using destination: $DESTINATION"
+          echo "destination=$DESTINATION" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: |
+          set -o pipefail
+          SCHEME="$(xcodebuild -list -json | python3 -c 'import json, sys; names = json.load(sys.stdin)["workspace"]["schemes"]; print("MinAppKit-Package" if "MinAppKit-Package" in names else "MinAppKit")')"
+          xcodebuild test \
+            -scheme "$SCHEME" \
+            -destination '${{ steps.sim.outputs.destination }}' \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcbeautify --renderer github-actions || exit 1
+
+  apps:
+    name: Build ${{ matrix.name }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: fit min
+            project: apps/fit min/fit min.xcodeproj
+            scheme: fit min
+            destination: generic/platform=iOS Simulator
+          - name: mov min
+            project: apps/WatchedIt/WatchedIt.xcodeproj
+            scheme: WatchedIt
+            destination: generic/platform=iOS Simulator
+          - name: mov min TV
+            project: apps/WatchedIt/WatchedIt.xcodeproj
+            scheme: WatchedItTV
+            destination: generic/platform=tvOS Simulator
+          - name: pod min
+            project: apps/PodLink/PodLink.xcodeproj
+            scheme: PodLink
+            destination: generic/platform=iOS Simulator
+          - name: vid min
+            project: apps/YourTube/YourTube.xcodeproj
+            scheme: YourTube
+            destination: generic/platform=iOS Simulator
+          - name: cyc min
+            project: apps/Cyclismo/Cyclismo Guide.xcodeproj
+            scheme: Cyclismo Guide
+            destination: generic/platform=iOS Simulator
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+
+      # These apps set SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor, which MinAppKit's own tests do not exercise.
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project "${{ matrix.project }}" \
+            -scheme "${{ matrix.scheme }}" \
+            -destination "${{ matrix.destination }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            | xcbeautify --renderer github-actions || exit 1
+
   spinmin:
     name: SpinMin build and test
     runs-on: macos-15
@@ -50,32 +129,7 @@ jobs:
       - name: Select iPhone simulator
         id: sim
         run: |
-          DESTINATION="$(python3 - <<'PY'
-          import json, subprocess
-          data = json.loads(subprocess.check_output(
-              ["xcrun", "simctl", "list", "devices", "available", "-j"], text=True
-          ))
-          preferred = (
-              "iPhone 17", "iPhone 16", "iPhone 16 Pro", "iPhone 16e",
-              "iPhone 15", "iPhone 15 Pro", "iPhone 14",
-          )
-          names = []
-          for runtime, devices in data.get("devices", {}).items():
-              if "iOS" not in runtime:
-                  continue
-              for device in devices:
-                  name = device.get("name", "")
-                  if device.get("isAvailable") and name.startswith("iPhone"):
-                      names.append(name)
-          available = list(dict.fromkeys(names))
-          chosen = next((name for name in preferred if name in available), None)
-          if chosen is None and available:
-              chosen = available[-1]
-          if not chosen:
-              raise SystemExit("No available iPhone simulator")
-          print(f"platform=iOS Simulator,name={chosen}")
-          PY
-          )"
+          DESTINATION="$(python3 "$GITHUB_WORKSPACE/.github/scripts/iphone_simulator.py")"
           echo "Using destination: $DESTINATION"
           echo "destination=$DESTINATION" >> "$GITHUB_OUTPUT"
 

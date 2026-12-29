@@ -118,7 +118,7 @@ curl -s -H "Authorization: Bearer $MIN_AGENT_TOKEN" -H "Content-Type: applicatio
 
 Open `http://127.0.0.1:4732` for the console. Bind `--host 0.0.0.0` only if another machine on your network needs it.
 
-Use the downloaded CLI with `MIN_AGENT_URL=http://127.0.0.1:4732` and the local token for the loopback gateway. A Min Cloud token, an on-device connection and a workspace token are not interchangeable.
+Use the downloaded CLI with `MIN_AGENT_URL=http://127.0.0.1:4732` and the local token for the loopback gateway. A Min Cloud connection and a local gateway token are not interchangeable.
 
 Read-only connection:
 

@@ -70,7 +70,6 @@ const renderPodcasts = (podcasts) => {
 const agentPath = "/v1/agent/connections";
 const pairingPath = "/v1/agent/pairings";
 const agentList = document.getElementById("agentList");
-const snapshotForm = document.getElementById("snapshotForm");
 const el = id => document.getElementById(id);
 const appNames = { mov: "mov min", pod: "pod min", vid: "vid min", cyc: "cyc min", spin: "spin min", fit: "fit min" };
 // Changes to these reach your devices. The other four are a copy in Min Cloud.
@@ -319,27 +318,12 @@ el("pairApprove").addEventListener("submit", async event => {
   }
 });
 
-snapshotForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const data = new FormData(snapshotForm);
-  try {
-    const library = JSON.parse(data.get("library"));
-    if (!confirm(`Replace the ${data.get("app")} min snapshot and expire its previous undo history?`)) return;
-    await api(`/v1/agent/snapshots/${data.get("app")}`, { method: "PUT", body: JSON.stringify(library) });
-    snapshotForm.reset();
-    toast("Snapshot imported");
-  } catch (error) {
-    toast(error instanceof SyntaxError ? "Invalid library JSON." : error.message);
-  }
-});
-
 const refreshAuth = async () => {
   const signedOut = document.getElementById("signedOut");
   const signedIn = document.getElementById("signedIn");
   if (!token()) {
     stopPairing();
     agentList.replaceChildren();
-    snapshotForm.reset();
     signedOut.classList.remove("hidden");
     signedIn.classList.add("hidden");
     return;

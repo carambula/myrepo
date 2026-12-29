@@ -34,7 +34,9 @@ jobs:
 
   spinmin:
     name: SpinMin build and test
-    runs-on: macos-15
+    # Same macOS 15 image and Xcode as macos-15, on Intel. GitHub keeps cancelling macos-15 (arm64)
+    # jobs unstarted: "The job was not acquired by Runner of type hosted even after multiple attempts".
+    runs-on: macos-15-intel
     defaults:
       run:
         working-directory: apps/SpinMin

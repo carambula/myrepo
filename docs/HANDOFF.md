@@ -138,7 +138,7 @@ open apps/SpinMin/SpinMin.xcodeproj
 
 Xcode 16+, iOS 17+. Cloud agents cannot sign or run the iOS apps here; verify Swift/TS tests and Min Cloud instead, then note what still needs a device.
 
-CI (`.github/workflows/ci.yml`) runs the MinAppKit tests, builds and tests **SpinMin**, and builds the other five apps (mov min for iOS and tvOS) on macOS. A green CI means they compiled, not that anyone tapped through them.
+CI (`.github/workflows/ci.yml`) runs the MinAppKit tests, builds and tests **SpinMin**, and builds the other four iOS apps on macOS. A green CI means they compiled, not that anyone tapped through them. The tvOS target (`WatchedItTV`) is not built: MinAppKit uses iOS-only APIs in `SettingsSheet`, `MinThemePreviewCard` and `CachedAsyncImage`, so it does not compile for tvOS.
 
 ---
 

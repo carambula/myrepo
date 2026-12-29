@@ -16,10 +16,15 @@ const api = async (path, options = {}) => {
   if (token()) {
     headers.Authorization = `Bearer ${token()}`;
   }
-  const response = await fetch(path, { ...options, headers });
+  let response;
+  try {
+    response = await fetch(path, { ...options, headers });
+  } catch {
+    throw new Error("Server unreachable. Try again.");
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.message || data.error || "Request failed");
+    throw Object.assign(new Error(data.message || data.error || "Request failed"), { status: response.status });
   }
   return data;
 };
@@ -63,56 +68,73 @@ const renderPodcasts = (podcasts) => {
 };
 
 const agentPath = "/v1/agent/connections";
+const pairingPath = "/v1/agent/pairings";
 const agentList = document.getElementById("agentList");
-const agentValue = document.getElementById("agentValue");
-const agentForm = document.getElementById("agentForm");
 const snapshotForm = document.getElementById("snapshotForm");
+const el = id => document.getElementById(id);
+const appNames = { mov: "mov min", pod: "pod min", vid: "vid min", cyc: "cyc min", spin: "spin min", fit: "fit min" };
+// Changes to these reach your devices. The other four are a copy in Min Cloud.
+const syncedApps = ["mov", "pod"];
+const levelNames = { read: "read", write: "read and write" };
+const separator = "   ";
 
-const hideAgentToken = () => {
-  agentValue.value = "";
-  agentValue.type = "password";
-  document.getElementById("agentSecret").classList.add("hidden");
-};
-document.getElementById("agentDone").addEventListener("click", hideAgentToken);
-document.getElementById("agentCopy").addEventListener("click", async () => {
+// Session calls say what went wrong in plain words, never a bare "Unauthorized".
+const agentApi = async (path, options) => {
   try {
-    await navigator.clipboard.writeText(agentValue.value);
-    toast("Token copied");
-  } catch {
-    agentValue.type = "text";
-    agentValue.select();
-    toast("Copy the selected token manually.");
+    return await api(path, options);
+  } catch (error) {
+    if (error.status === 401) throw new Error("Signed out of Min Cloud. Sign in again.");
+    throw error;
   }
-});
+};
+
+const dayLabel = value => new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const lastUsedLabel = value => {
+  if (!value) return "Not used yet";
+  const date = new Date(value);
+  const today = date.toDateString() === new Date().toDateString();
+  return `Last used ${today ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : dayLabel(date)}`;
+};
+const accessLabel = access => Object.entries(access || {})
+  .map(([app, level]) => `${appNames[app] || app} ${levelNames[level] || level}`).join(separator);
 
 async function refreshAgents() {
   const session = token();
   try {
-    const { connections } = await api(agentPath);
+    const { connections } = await agentApi(agentPath);
     if (session !== token()) return;
     agentList.replaceChildren();
-    for (const connection of connections.filter(item => !item.revoked_at)) {
+    if (!connections.length) {
+      const empty = document.createElement("p");
+      empty.className = "meta";
+      empty.textContent = "No agents connected.";
+      agentList.append(empty);
+    }
+    for (const connection of connections) {
       const row = document.createElement("div");
       row.className = "row";
       const label = document.createElement("div");
-      label.textContent = connection.name;
+      const name = document.createElement("strong");
+      name.textContent = connection.name;
+      const when = document.createElement("div");
+      when.className = "meta agent-meta";
+      when.textContent = [`Connected ${dayLabel(connection.created_at)}`, lastUsedLabel(connection.last_used_at)].join(separator);
       const access = document.createElement("div");
-      access.className = "meta";
-      access.textContent = connection.scopes.filter(scope => scope.includes(".")).join("   ");
-      label.append(access);
+      access.className = "meta agent-meta";
+      access.textContent = accessLabel(connection.access);
+      label.append(name, when, access);
       const revoke = document.createElement("button");
       revoke.className = "secondary";
       revoke.textContent = "Revoke";
       revoke.onclick = async () => {
-        if (!confirm(`Revoke access for ${connection.name}?`)) return;
+        if (!confirm(`Revoke ${connection.name}? It stops working right away.`)) return;
         try {
-          await api(`${agentPath}/${connection.id}`, { method: "DELETE" });
-          hideAgentToken();
-          toast("Connection revoked");
-          await refreshAgents();
+          await agentApi(`${agentPath}/${connection.id}`, { method: "DELETE" });
+          toast(`${connection.name} revoked`);
         } catch (error) {
           toast(error.message);
         }
+        await refreshAgents();
       };
       row.append(label, revoke);
       agentList.append(row);
@@ -122,27 +144,154 @@ async function refreshAgents() {
   }
 }
 
-agentForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const data = new FormData(agentForm);
-  const apps = data.getAll("apps");
-  if (!apps.length) return toast("Choose at least one app.");
-  const session = token();
-  const button = agentForm.querySelector("button");
+// Pairing: show a code, wait for the agent to claim it, then approve per app.
+let pairing = null;
+let pairingTimer;
+
+const showPairingStep = step => {
+  el("agentPairing").classList.toggle("hidden", !step);
+  el("agentConnect").classList.toggle("hidden", Boolean(step));
+  for (const id of ["pairCode", "pairApprove", "pairEnded"]) el(id).classList.toggle("hidden", id !== step);
+};
+
+const stopPairing = () => {
+  clearTimeout(pairingTimer);
+  pairing = null;
+  showPairingStep(null);
+};
+
+const endPairing = message => {
+  clearTimeout(pairingTimer);
+  pairing = null;
+  el("pairEndedMessage").textContent = message;
+  showPairingStep("pairEnded");
+};
+
+const timeLeft = expiresAt => {
+  const seconds = Math.max(0, Math.round((new Date(expiresAt) - Date.now()) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
+
+function showApproval(current) {
+  const { name, checkNumber, requested } = current.agent;
+  el("pairWho").textContent = `${name} wants access`;
+  el("pairCheck").textContent = checkNumber;
+  const replaces = el("pairReplaces");
+  replaces.classList.toggle("hidden", !current.replaces);
+  if (current.replaces) {
+    replaces.textContent = `This replaces the ${current.replaces.name} connected ${dayLabel(current.replaces.created_at)}. The old one stops working.`;
+  }
+  const grants = el("pairGrants");
+  grants.replaceChildren();
+  for (const [app, asked] of Object.entries(requested)) {
+    const levels = asked === "write" && syncedApps.includes(app) ? ["write", "read"] : ["read"];
+    const row = document.createElement("label");
+    row.className = "pair-grant";
+    const select = document.createElement("select");
+    select.name = app;
+    for (const level of [...levels, "none"]) {
+      const option = document.createElement("option");
+      option.value = level;
+      option.textContent = level === "none" ? "No access" : level === "write" ? "Read and write" : "Read only";
+      select.append(option);
+    }
+    row.append(appNames[app] || app, select);
+    grants.append(row);
+  }
+  showPairingStep("pairApprove");
+}
+
+async function pollPairing() {
+  const watching = pairing;
+  if (!watching) return;
+  try {
+    const current = await agentApi(`${pairingPath}/${watching.id}`);
+    if (pairing !== watching) return;
+    watching.failures = 0;
+    if (current.status === "waiting") {
+      el("pairWaiting").textContent = ["Waiting for your agent", `${timeLeft(current.expiresAt)} left`].join(separator);
+    } else if (current.status === "claimed") {
+      if (!watching.claimed) showApproval(current);
+      watching.claimed = true;
+    } else if (current.status === "approved") {
+      stopPairing();
+      toast(`${current.agent.name} connected`);
+      return refreshAgents();
+    } else if (current.status === "expired") {
+      return endPairing(watching.claimed ? "That request expired before it was approved." : "That code expired. Codes last 10 minutes.");
+    } else {
+      return stopPairing();
+    }
+  } catch (error) {
+    if (pairing !== watching) return;
+    watching.failures = (watching.failures || 0) + 1;
+    if (error.message.startsWith("Signed out") || watching.failures >= 5) return endPairing(error.message);
+    el("pairWaiting").textContent = error.message;
+  }
+  pairingTimer = setTimeout(pollPairing, 2000);
+}
+
+async function startPairing() {
+  const button = el("agentConnect");
   button.disabled = true;
   try {
-    const result = await api(agentPath, {
-      method: "POST",
-      body: JSON.stringify({ apps, name: data.get("name"), write: data.get("permission") === "write" })
-    });
-    if (session !== token()) return;
-    agentForm.reset();
-    agentValue.value = result.token;
-    document.getElementById("agentSecret").classList.remove("hidden");
-    agentValue.select();
+    const started = await agentApi(pairingPath, { method: "POST" });
+    pairing = { id: started.id };
+    el("pairCodeValue").textContent = started.code;
+    el("pairCommand").textContent = `node min-agent.mjs connect ${location.origin}/connect#${started.code}`;
+    el("pairWaiting").textContent = ["Waiting for your agent", `${timeLeft(started.expiresAt)} left`].join(separator);
+    showPairingStep("pairCode");
+    pairingTimer = setTimeout(pollPairing, 2000);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+el("agentConnect").addEventListener("click", startPairing);
+el("pairRetry").addEventListener("click", startPairing);
+el("pairCopy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(el("pairCommand").textContent);
+    toast("Command copied");
+  } catch {
+    toast("Select the command and copy it.");
+  }
+});
+
+// Cancel a code nobody used, or deny a request. Either way the code is dead.
+const decline = async () => {
+  const current = pairing;
+  stopPairing();
+  if (!current) return;
+  try {
+    await agentApi(`${pairingPath}/${current.id}/deny`, { method: "POST" });
+    if (current.claimed) toast("Denied");
+  } catch (error) {
+    toast(error.message);
+  }
+};
+el("pairCancel").addEventListener("click", decline);
+el("pairDeny").addEventListener("click", decline);
+
+el("pairApprove").addEventListener("submit", async event => {
+  event.preventDefault();
+  const current = pairing;
+  if (!current) return;
+  const grants = Object.fromEntries(new FormData(event.target));
+  if (!Object.values(grants).some(level => level !== "none")) return toast("Choose at least one app, or deny.");
+  const button = el("pairApproveButton");
+  button.disabled = true;
+  clearTimeout(pairingTimer);
+  try {
+    const approved = await agentApi(`${pairingPath}/${current.id}/approve`, { method: "POST", body: JSON.stringify({ grants }) });
+    stopPairing();
+    toast(approved.replaced ? `${approved.agent.name} reconnected` : `${approved.agent.name} connected`);
     await refreshAgents();
   } catch (error) {
     toast(error.message);
+    if (pairing === current) pairingTimer = setTimeout(pollPairing, 2000);
   } finally {
     button.disabled = false;
   }
@@ -166,9 +315,8 @@ const refreshAuth = async () => {
   const signedOut = document.getElementById("signedOut");
   const signedIn = document.getElementById("signedIn");
   if (!token()) {
-    hideAgentToken();
+    stopPairing();
     agentList.replaceChildren();
-    agentForm.reset();
     snapshotForm.reset();
     signedOut.classList.remove("hidden");
     signedIn.classList.add("hidden");

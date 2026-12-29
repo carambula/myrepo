@@ -784,3 +784,152 @@ export class AgentError extends Error {
     return { error: this.code, message: this.message, ...this.extras };
   }
 }
+
+/** Per-app access for a scope list, e.g. { mov: 'write', pod: 'read' }. */
+export function grantsForScopes(scopes) {
+  const granted = new Set(expandScopes(scopes ?? []));
+  const grants = {};
+  for (const appId of APP_IDS) {
+    if (granted.has(writeScope(appId))) grants[appId] = 'write';
+    else if (granted.has(readScope(appId))) grants[appId] = 'read';
+  }
+  return grants;
+}
+
+/** Scopes for a per-app choice. Apps set to anything but read or write are left out. */
+export function scopesForGrants(grants) {
+  if (!grants || typeof grants !== 'object' || Array.isArray(grants)) {
+    throw new AgentError('invalid_input', 'Choose read or write for at least one app.');
+  }
+  const reads = [];
+  const writes = [];
+  for (const [appId, level] of Object.entries(grants)) {
+    assertAppId(appId);
+    if (level !== 'read' && level !== 'write') continue;
+    reads.push(readScope(appId));
+    if (level === 'write') writes.push(writeScope(appId));
+  }
+  if (!reads.length) throw new AgentError('invalid_input', 'Choose read or write for at least one app.');
+  return [...(writes.length ? [META_SCOPES.undo] : []), META_SCOPES.audit, ...reads, ...writes];
+}
+
+/** "mov min (read and write), pod min (read)" */
+export function accessSummary(scopes) {
+  const parts = Object.entries(grantsForScopes(scopes))
+    .map(([appId, level]) => `${APPS[appId].name} (${level === 'write' ? 'read and write' : 'read'})`);
+  return parts.length ? parts.join(', ') : 'nothing';
+}
+
+const dayLabel = value => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'an earlier date'
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+};
+const NEW_CODE = 'Get a new code in any min app under Agent Access, then run min-agent connect CODE.';
+
+/**
+ * Every connection failure, in plain words, with the next step. The server, the
+ * CLI and the apps all show these sentences; keep machine codes stable and put
+ * the specific cause in `reason`.
+ */
+export const FAILURES = {
+  unreachable: ({ address }) => ({
+    code: 'unreachable', status: 503,
+    message: `Couldn't reach Min Cloud at ${address}. Nothing was sent.`,
+    hint: 'Check the network and the server address, then try again.',
+  }),
+  timeout: ({ address }) => ({
+    code: 'unreachable', status: 504,
+    message: `Min Cloud at ${address} didn't answer in time.`,
+    hint: 'If this was a change, run min-agent audit before trying it again.',
+  }),
+  not_min_cloud: ({ address, status }) => ({
+    code: 'gateway_error', status: 502,
+    message: `${address} answered, but not as Min Cloud (HTTP ${status}).`,
+    hint: 'Check MIN_AGENT_URL, or try again in a minute.',
+  }),
+  not_connected: () => ({
+    code: 'unauthorized', status: 401,
+    message: 'No connection saved. Get a code in any min app under Agent Access, then run min-agent connect CODE.',
+  }),
+  token_missing: () => ({
+    code: 'unauthorized', status: 401,
+    message: 'No agent token was sent. Get a code in any min app under Agent Access, then run min-agent connect CODE.',
+  }),
+  token_unknown: () => ({
+    code: 'unauthorized', status: 401,
+    message: "This server doesn't know this token. It may belong to another server or was deleted. Reconnect with a new code.",
+    hint: NEW_CODE,
+  }),
+  session_token: () => ({
+    code: 'unauthorized', status: 401,
+    message: 'That is an account sign-in, not an agent connection. Agents connect with a code.',
+    hint: NEW_CODE,
+  }),
+  pending_approval: ({ name, checkNumber }) => ({
+    code: 'unauthorized', status: 401,
+    message: `${name} is waiting for approval. Open Agent Access in any min app and approve it. Check number ${checkNumber}.`,
+    hint: 'Run min-agent connect again to keep waiting.',
+  }),
+  approval_expired: ({ name }) => ({
+    code: 'unauthorized', status: 401,
+    message: `The request for ${name} expired before it was approved.`,
+    hint: NEW_CODE,
+  }),
+  declined: ({ name }) => ({
+    code: 'unauthorized', status: 401,
+    message: `${name} was declined in the app.`,
+    hint: 'If that was a mistake, get a new code under Agent Access and connect again.',
+  }),
+  code_invalid: () => ({
+    code: 'code_invalid', status: 404,
+    message: "That code isn't valid. Check it against the app.",
+    hint: NEW_CODE,
+  }),
+  code_expired: () => ({
+    code: 'code_expired', status: 410,
+    message: 'That code expired. Codes last 10 minutes.',
+    hint: NEW_CODE,
+  }),
+  code_cancelled: () => ({
+    code: 'code_expired', status: 410,
+    message: 'That code was cancelled in the app.',
+    hint: NEW_CODE,
+  }),
+  code_used: () => ({
+    code: 'code_used', status: 409,
+    message: 'That code was already used by another agent.',
+    hint: NEW_CODE,
+  }),
+  rate_limited: () => ({
+    code: 'rate_limited', status: 429,
+    message: 'Too many wrong codes from this address. Wait 10 minutes, then try again.',
+  }),
+  revoked: ({ name, at }) => ({
+    code: 'revoked', status: 403,
+    message: `${name} was revoked on ${dayLabel(at)}.`,
+    hint: NEW_CODE,
+    extras: { revokedAt: at },
+  }),
+  replaced: ({ name, at }) => ({
+    code: 'revoked', status: 403,
+    message: `This token was replaced when ${name} reconnected on ${dayLabel(at)}.`,
+    hint: `Use the newer ${name} connection, or connect again. ${NEW_CODE}`,
+    extras: { revokedAt: at },
+  }),
+  wrong_app: ({ name, tool, scopes }) => {
+    const verb = tool.kind === 'write' ? 'change' : 'read';
+    const target = tool.app ? `${verb} ${APPS[tool.app].name}` : `use ${tool.name}`;
+    return {
+      code: 'forbidden', status: 403,
+      message: `${name} isn't allowed to ${target}. Granted: ${accessSummary(scopes)}.`,
+      hint: 'To change access, connect again with a new code and approve it in the app.',
+      extras: { granted: grantsForScopes(scopes), ...(tool.app ? { app: tool.app } : {}) },
+    };
+  },
+};
+
+export function failure(reason, details = {}) {
+  const { code, status, message, hint, extras } = FAILURES[reason](details);
+  return new AgentError(code, message, status, { reason, ...(hint ? { hint } : {}), ...extras });
+}

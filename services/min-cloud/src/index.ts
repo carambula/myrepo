@@ -19,6 +19,8 @@ import { ensureBootstrapAgent } from "./lib/agent.js";
 import { dripBuilds, sweepStale } from "./lib/feedback.js";
 
 const app = express();
+// Railway terminates TLS one hop in front; per-address limits need the real client.
+app.set("trust proxy", 1);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, "../public");
 
@@ -85,6 +87,10 @@ app.get("/admin", (_req, res) => {
 
 app.get("/admin/jobs", (_req, res) => {
   res.sendFile(path.join(publicDir, "admin.html"));
+});
+
+app.get("/connect", (_req, res) => {
+  res.sendFile(path.join(publicDir, "connect.html"));
 });
 
 app.get("/app", (_req, res) => {

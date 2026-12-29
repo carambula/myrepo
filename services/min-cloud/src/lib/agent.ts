@@ -4,8 +4,10 @@ import { query, withTransaction } from "../db.js";
 import { hashToken } from "./passwords.js";
 import { config } from "../config.js";
 import {
-  AgentError, TOOLS, UNDO_TTL_MS, allScopes, expandScopes, toolsForScopes, toolByName, validateInput
+  AgentError, TOOLS, UNDO_TTL_MS, allScopes, expandScopes, failure, grantsForScopes, toolsForScopes, toolByName,
+  validateInput
 } from "./agent-protocol.js";
+import { pendingForToken, tokenFailure } from "./agent-pairing.js";
 import { revertWrite, toolHandlers } from "./agent-tools.js";
 import { loadLibrary, lockLibrary, resolveInput, saveLibrary, snapshotApps } from "./agent-library.js";
 
@@ -31,21 +33,58 @@ export const describeTools = (scopes = allScopes()) =>
     ...tool, storage: !tool.app ? "connection" : snapshotApps.includes(tool.app) ? "snapshot" : "cloud"
   }));
 
+const revokedFailure = (row: { name: string; revoked_at: Date; revoked_reason: string | null }) =>
+  failure(row.revoked_reason === "replaced" ? "replaced" : "revoked", { name: row.name, at: row.revoked_at });
+
 async function loadConnection(token: string | null): Promise<Connection> {
+  const secret = token?.trim() ?? "";
+  if (!secret) throw failure("token_missing");
+  const hashed = hashToken(secret);
   const { rows } = await query(
-    `SELECT id, user_id, name, scopes, revoked_at FROM agent_connections WHERE token_hash = $1`,
-    [hashToken(token?.trim() ?? "")]
+    `SELECT id, user_id, name, scopes, revoked_at, revoked_reason FROM agent_connections WHERE token_hash = $1`,
+    [hashed]
   );
   const row = rows[0];
-  if (!token || !row) throw new AgentError("unauthorized", "Missing or invalid agent token.", 401);
-  if (row.revoked_at) throw new AgentError("revoked", "This agent connection has been revoked.", 403);
+  if (!row) throw await tokenFailure(hashed);
+  if (row.revoked_at) throw revokedFailure(row);
   return { id: row.id, userId: row.user_id, name: row.name, scopes: expandScopes(row.scopes) };
 }
+
+const touch = (id: string) =>
+  query("UPDATE agent_connections SET last_used_at = NOW() WHERE id = $1 AND revoked_at IS NULL", [id]);
 
 export async function listToolsForToken(token: string | null) {
   const connection = await loadConnection(token);
   const tools = describeTools(connection.scopes);
+  await touch(connection.id);
   return { ok: true, tools, names: tools.map(tool => tool.name) };
+}
+
+/**
+ * Where a token stands, for `min-agent connect` and `min-agent status`:
+ * approved with its access, still waiting for the person, or a plain failure.
+ */
+export async function statusForToken(token: string | null) {
+  const secret = token?.trim() ?? "";
+  if (!secret) throw failure("token_missing");
+  const hashed = hashToken(secret);
+  const { rows } = await query(
+    `SELECT id, name, scopes, created_at, last_used_at, revoked_at, revoked_reason
+     FROM agent_connections WHERE token_hash = $1`, [hashed]
+  );
+  const row = rows[0];
+  if (!row) {
+    const pending = await pendingForToken(hashed);
+    if (pending) return pending;
+    throw await tokenFailure(hashed);
+  }
+  if (row.revoked_at) throw revokedFailure(row);
+  // Counts as use, so the person sees the agent picked up its approval.
+  await touch(row.id);
+  return {
+    ok: true, status: "approved", name: row.name, access: grantsForScopes(row.scopes),
+    connection: { id: row.id, name: row.name, scopes: row.scopes, createdAt: row.created_at, lastUsedAt: row.last_used_at }
+  };
 }
 
 function changedIds(before: Patch, after: Patch) {
@@ -62,7 +101,9 @@ async function undo(db: PoolClient, connection: Connection, input: Input) {
   const record = rows[0];
   if (!record) throw new AgentError("not_found", "No unexpired undoable write found.", 404);
   if (!connection.scopes.includes(`${record.app}.write`)) {
-    throw new AgentError("forbidden", "Missing write permission for this app.", 403);
+    throw failure("wrong_app", {
+      name: connection.name, tool: { kind: "write", app: record.app, name: "undo" }, scopes: connection.scopes
+    });
   }
   const library = await loadLibrary(db, connection.userId, record.app, true);
   revertWrite(library, record);
@@ -75,7 +116,7 @@ async function dispatch(db: PoolClient, connection: Connection, name: string, in
   const tool = toolByName(name);
   if (!tool) throw new AgentError("unknown_tool", `Unknown tool "${name}".`, 404);
   const allowed = toolsForScopes(connection.scopes);
-  if (!allowed.includes(tool)) throw new AgentError("forbidden", "Missing permission for this action.", 403);
+  if (!allowed.includes(tool)) throw failure("wrong_app", { name: connection.name, tool, scopes: connection.scopes });
   validateInput(tool, input);
   if (name === "whoami") {
     return { connection, scopes: connection.scopes, tools: allowed.map(item => item.name), snapshotApps:
@@ -137,7 +178,7 @@ export async function invokeForToken(token: string | null, name: string, args: I
       const active = await db.query(
         "UPDATE agent_connections SET last_used_at = NOW() WHERE id = $1 AND revoked_at IS NULL", [connection.id]
       );
-      if (!active.rowCount) throw new AgentError("revoked", "This connection was revoked.", 403);
+      if (!active.rowCount) throw failure("revoked", { name: connection.name, at: new Date() });
       // Record which fields were used, not private notes, playback payloads or credentials.
       await db.query(audit, [...details, { fields: Object.keys(args) }, true, null, result.undoId ?? null]);
       return { ok: true, ...result };

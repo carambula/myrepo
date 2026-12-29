@@ -88,6 +88,9 @@ struct SpinMinApp: App {
                 .minRadiusStyle()
                 .preferredColorScheme(themeManager.currentTheme.isDark ? .dark : nil)
                 .ideasRageShake(app: .spin)
+                .agentSnapshotUpload(app: .spin) {
+                    SpinAgentExportAdapter(context: sharedModelContainer.mainContext)
+                }
                 .onAppear {
                     // Seed product database on first launch
                     ProductDatabaseSeeder.seedDatabaseIfNeeded(context: sharedModelContainer.mainContext)

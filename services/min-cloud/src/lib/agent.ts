@@ -7,7 +7,7 @@ import {
   AgentError, TOOLS, UNDO_TTL_MS, allScopes, expandScopes, failure, grantsForScopes, toolsForScopes, toolByName,
   validateInput
 } from "./agent-protocol.js";
-import { pendingForToken, tokenFailure } from "./agent-pairing.js";
+import { tokenState } from "./agent-pairing.js";
 import { revertWrite, toolHandlers } from "./agent-tools.js";
 import { loadLibrary, lockLibrary, resolveInput, saveLibrary, snapshotApps } from "./agent-library.js";
 
@@ -36,16 +36,36 @@ export const describeTools = (scopes = allScopes()) =>
 const revokedFailure = (row: { name: string; revoked_at: Date; revoked_reason: string | null }) =>
   failure(row.revoked_reason === "replaced" ? "replaced" : "revoked", { name: row.name, at: row.revoked_at });
 
-async function loadConnection(token: string | null): Promise<Connection> {
+/**
+ * The connection for a token hash, or why there is none.
+ *
+ * The person can approve between the connection read and the pairing read. An
+ * approved pairing is committed together with its connection, so in that case
+ * read the connection again instead of calling a token unknown in the instant
+ * it becomes valid: the CLI discards a token the server says it does not know.
+ */
+async function findConnection(tokenHash: string) {
+  const read = async () => (await query(
+    `SELECT id, user_id, name, scopes, created_at, last_used_at, revoked_at, revoked_reason
+     FROM agent_connections WHERE token_hash = $1`, [tokenHash]
+  )).rows[0];
+  const row = await read();
+  if (row) return { row };
+  const { approved, pending, failure: reason } = await tokenState(tokenHash);
+  const committed = approved ? await read() : undefined;
+  return committed ? { row: committed } : { pending, failure: reason };
+}
+
+const tokenHashOf = (token: string | null) => {
   const secret = token?.trim() ?? "";
   if (!secret) throw failure("token_missing");
-  const hashed = hashToken(secret);
-  const { rows } = await query(
-    `SELECT id, user_id, name, scopes, revoked_at, revoked_reason FROM agent_connections WHERE token_hash = $1`,
-    [hashed]
-  );
-  const row = rows[0];
-  if (!row) throw await tokenFailure(hashed);
+  return hashToken(secret);
+};
+
+async function loadConnection(token: string | null): Promise<Connection> {
+  const found = await findConnection(tokenHashOf(token));
+  if (!("row" in found)) throw found.failure;
+  const row = found.row;
   if (row.revoked_at) throw revokedFailure(row);
   return { id: row.id, userId: row.user_id, name: row.name, scopes: expandScopes(row.scopes) };
 }
@@ -65,19 +85,12 @@ export async function listToolsForToken(token: string | null) {
  * approved with its access, still waiting for the person, or a plain failure.
  */
 export async function statusForToken(token: string | null) {
-  const secret = token?.trim() ?? "";
-  if (!secret) throw failure("token_missing");
-  const hashed = hashToken(secret);
-  const { rows } = await query(
-    `SELECT id, name, scopes, created_at, last_used_at, revoked_at, revoked_reason
-     FROM agent_connections WHERE token_hash = $1`, [hashed]
-  );
-  const row = rows[0];
-  if (!row) {
-    const pending = await pendingForToken(hashed);
-    if (pending) return pending;
-    throw await tokenFailure(hashed);
+  const found = await findConnection(tokenHashOf(token));
+  if (!("row" in found)) {
+    if (found.pending) return found.pending;
+    throw found.failure;
   }
+  const row = found.row;
   if (row.revoked_at) throw revokedFailure(row);
   // Counts as use, so the person sees the agent picked up its approval.
   await touch(row.id);

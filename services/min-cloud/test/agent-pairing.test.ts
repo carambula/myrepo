@@ -93,7 +93,9 @@ test("pairing: a code, an approval and no token in anyone's hands", { skip: !dat
       return { ok: true, json: JSON.parse(stdout), stdout, stderr };
     } catch (error: any) {
       assert.equal(error.stdout, "", "a failed command prints nothing on stdout");
-      return { ok: false, json: JSON.parse(error.stderr), stdout: "", stderr: String(error.stderr) };
+      // Progress lines, such as the check number, come before the failure on stderr.
+      const stderr = String(error.stderr);
+      return { ok: false, json: JSON.parse(stderr.trim().split("\n").at(-1) ?? "{}"), stdout: "", stderr };
     }
   };
   const savedToken = (file: string) => {
@@ -340,6 +342,30 @@ test("pairing: a code, an approval and no token in anyone's hands", { skip: !dat
     const reader = (await active())[0];
     assert.equal((await http(newToken(), pairings, "POST")).status, 401);
     assert.equal((await http(newToken(), `${connections}/${reader.id}`, "DELETE")).status, 401);
+  });
+
+  await t.test("a check that lands while the person approves never calls the token unknown", async () => {
+    // The agent polls while the person taps Approve. If a poll reads "no connection yet" and then
+    // "no longer pending", it must not conclude the token is unknown: the CLI would throw it away.
+    const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    for (let round = 0; round < 20; round += 1) {
+      const pairing = await start();
+      const token = newToken();
+      const name = `Racer ${round}`;
+      assert.equal((await claim(pairing.code, token, { name })).status, 200);
+      // Spread the agent's requests across the few milliseconds the approval takes.
+      const agent = Array.from({ length: 24 }, async (_, index) => {
+        await pause(index / 4);
+        return index % 3 ? http(token, "/v1/agent/pair/status", "POST") : http(token, "/tools");
+      });
+      const [approved, ...seen] = await Promise.all([approve(pairing.id), ...agent]);
+      assert.equal(approved.status, 200);
+      for (const reply of seen) {
+        const settled = reply.status === 200 || reply.body.reason === "pending_approval";
+        assert.ok(settled, `${name}: ${JSON.stringify(reply.body)}`);
+      }
+      assert.equal((await http(owner, `${connections}/${approved.body.connection.id}`, "DELETE")).status, 200);
+    }
   });
 
   await t.test("wrong codes are limited per address", async () => {

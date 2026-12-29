@@ -91,6 +91,7 @@ final class AgentSnapshotUploaderTests: XCTestCase {
         await uploader.sync(exporter: library)
         await uploader.sync(exporter: library)
         XCTAssertEqual(http.sent(list).count, 1)
+        XCTAssertEqual(library.exports, 1)
 
         clock.addTimeInterval(11 * 60)
         await uploader.sync(exporter: library)

@@ -5,12 +5,6 @@ import UIKit
 import AppKit
 #endif
 
-@MainActor
-public protocol AgentLibraryExporting: AnyObject {
-    func exportLibraryJSON() throws -> Data
-    func undoLastAgentWrite() throws -> String
-}
-
 /// Settings entry point for Agent Access.
 ///
 /// Apps with their own Min Cloud account screen pass it as `signIn`, so signing in
@@ -62,10 +56,10 @@ public struct AgentAccessView: View {
     private let signIn: (() -> AnyView)?
 
     @StateObject private var model: AgentPairingModel
+    @ObservedObject private var uploader: AgentSnapshotUploader
     @Environment(\.scenePhase) private var scenePhase
     @State private var revoking: AgentCloudConnection?
     @State private var undoNote: String?
-    @State private var copyNote: String?
 
     public init(
         app: AgentAppID,
@@ -79,6 +73,10 @@ public struct AgentAccessView: View {
         self.session = resolved
         self.signIn = signIn
         _model = StateObject(wrappedValue: AgentPairingModel(client: AgentCloudConnectionClient(session: resolved)))
+        // The shared uploader is the one the app's root view uses, so both show the same thing.
+        _uploader = ObservedObject(wrappedValue: session == nil
+            ? AgentSnapshotUploader.shared(for: app)
+            : AgentSnapshotUploader(app: app, client: AgentCloudConnectionClient(session: resolved)))
     }
 
     public var body: some View {
@@ -123,6 +121,12 @@ public struct AgentAccessView: View {
             if phase == .active {
                 Task { await model.refresh() }
             }
+        }
+        .onChange(of: model.connections, initial: true) { _, _ in
+            Task { await sendLibrary() }
+        }
+        .onChange(of: model.hasLoaded) { _, _ in
+            Task { await sendLibrary() }
         }
         .sheet(isPresented: pairingIsShowing) {
             AgentPairingSheet(model: model, baseURL: session.baseURL)
@@ -225,21 +229,25 @@ public struct AgentAccessView: View {
         }
     }
 
+    /// vid, cyc, spin and fit min keep their library on the device, so agents read a copy of it.
     @ViewBuilder
     private var libraryCopySection: some View {
-        #if os(iOS) || os(macOS)
-        if !AgentPairingModel.syncedApps.contains(app) {
+        if sendsLibraryCopy, model.hasLoaded, !model.needsSignIn {
             Section {
-                Button("Copy library JSON") {
-                    copyLibrary()
+                Text(uploader.statusLine())
+                    .foregroundStyle(.secondary)
+                if model.connections.contains(where: { $0.grants(app) }) {
+                    Button("Send now") {
+                        Task { await sendLibrary(force: true) }
+                    }
+                    .disabled(uploader.state == .sending)
                 }
             } header: {
                 Text("Library copy")
             } footer: {
-                Text(copyNote ?? "Agents read a copy of your \(app.displayName) library. Copy it here, then import it on the Min Cloud website under Account.")
+                Text("Agents read a copy of your \(app.displayName) library. \(app.displayName) sends it when you open or leave the app, while a connected agent has access. What an agent changes in the copy stays in the copy.")
             }
         }
-        #endif
     }
 
     @ViewBuilder
@@ -280,19 +288,15 @@ public struct AgentAccessView: View {
         }
     }
 
-    private func copyLibrary() {
-        guard let exporter else { return }
-        do {
-            let data = try exporter.exportLibraryJSON()
-            guard let text = String(data: data, encoding: .utf8) else {
-                copyNote = "Couldn't read the library on this device."
-                return
-            }
-            AgentPasteboard.copy(text)
-            copyNote = "Library JSON copied."
-        } catch {
-            copyNote = error.localizedDescription
-        }
+    private var sendsLibraryCopy: Bool {
+        exporter != nil && !AgentPairingModel.syncedApps.contains(app)
+    }
+
+    private func sendLibrary(force: Bool = false) async {
+        guard sendsLibraryCopy, let exporter, model.hasLoaded, !model.needsSignIn else { return }
+        // A list that failed to load is not a list of nobody; let the uploader find out for itself.
+        let known = model.listProblem == nil ? model.connections : nil
+        await uploader.sync(exporter: exporter, connections: known, force: force)
     }
 }
 

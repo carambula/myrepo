@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { withTransaction } from "../db.js";
-import { AgentError, APP_FIELDS } from "./agent-protocol.js";
+import { AgentError, APP_FIELDS, snapshotMissingNote } from "./agent-protocol.js";
 import { emptyLibrary, importSnapshot } from "./agent-tools.js";
 import { movieLibraryUpsert } from "./mov-library.js";
 import { podcastIdFromFeed } from "./passwords.js";
@@ -148,13 +149,60 @@ export async function saveLibrary(db: PoolClient, userId: string, app: string, l
   }
 }
 
+/** The same text for the same content, whatever order a device wrote the keys in. */
+const stable = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Input;
+    return `{${Object.keys(record).sort().map(key => `${JSON.stringify(key)}:${stable(record[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+};
+
+/**
+ * Replace the cloud copy of a device-only app with what the device has now.
+ * A device that sends what it sent last time only confirms the copy is current: what agents
+ * changed in the copy since, and their undo history, stay.
+ */
 export async function importLibrary(userId: string, app: string, data: unknown) {
   if (!snapshotApps.includes(app)) throw new AgentError("invalid_input", "Expected a snapshot app.");
+  const hash = createHash("sha256").update(stable(data)).digest("hex");
   return withTransaction(async db => {
     await lockLibrary(db, userId);
-    const library = await loadLibrary(db, userId, app, true);
-    await saveLibrary(db, userId, app, importSnapshot(library, data, [app]), []);
-    await db.query(`UPDATE agent_undo SET expires_at = NOW() WHERE app = $1 AND expires_at > NOW()
-                    AND connection_id IN (SELECT id FROM agent_connections WHERE user_id = $2)`, [app, userId]);
+    const last = await db.query(
+      "SELECT uploaded_hash FROM agent_app_libraries WHERE user_id = $1 AND app = $2", [userId, app]
+    );
+    const changed = last.rows[0]?.uploaded_hash !== hash;
+    if (changed) {
+      const library = await loadLibrary(db, userId, app, true);
+      await saveLibrary(db, userId, app, importSnapshot(library, data, [app]), []);
+      await db.query(`UPDATE agent_undo SET expires_at = NOW() WHERE app = $1 AND expires_at > NOW()
+                      AND connection_id IN (SELECT id FROM agent_connections WHERE user_id = $2)`, [app, userId]);
+    }
+    const sent = await db.query(
+      `UPDATE agent_app_libraries SET uploaded_at = NOW(), uploaded_hash = $3
+       WHERE user_id = $1 AND app = $2 RETURNING uploaded_at`,
+      [userId, app, hash]
+    );
+    return { app, changed, refreshedAt: sent.rows[0].uploaded_at as Date };
   });
+}
+
+type Reader = { query: (text: string, params?: unknown[]) => Promise<{ rows: Input[] }> };
+
+/**
+ * When a device last sent its copy of each device-only app asked about.
+ * Agents read a copy of these apps, so every answer says how old the copy is.
+ */
+export async function snapshotFreshness(db: Reader, userId: string, apps: string[]) {
+  const wanted = snapshotApps.filter(app => apps.includes(app));
+  if (!wanted.length) return {};
+  const { rows } = await db.query(
+    "SELECT app, uploaded_at FROM agent_app_libraries WHERE user_id = $1 AND app = ANY($2)", [userId, wanted]
+  );
+  const sent = new Map(rows.map(row => [row.app as string, row.uploaded_at as Date | null]));
+  return Object.fromEntries(wanted.map(app => {
+    const refreshedAt = sent.get(app) ?? null;
+    return [app, refreshedAt ? { refreshedAt } : { refreshedAt, note: snapshotMissingNote(app) }];
+  }));
 }

@@ -9,7 +9,7 @@ import {
 } from "./agent-protocol.js";
 import { tokenState } from "./agent-pairing.js";
 import { revertWrite, toolHandlers } from "./agent-tools.js";
-import { loadLibrary, lockLibrary, resolveInput, saveLibrary, snapshotApps } from "./agent-library.js";
+import { loadLibrary, lockLibrary, resolveInput, saveLibrary, snapshotApps, snapshotFreshness } from "./agent-library.js";
 
 export { AgentError as AgentHttpError, TOOLS as AGENT_TOOLS };
 
@@ -94,9 +94,12 @@ export async function statusForToken(token: string | null) {
   if (row.revoked_at) throw revokedFailure(row);
   // Counts as use, so the person sees the agent picked up its approval.
   await touch(row.id);
+  const access = grantsForScopes(row.scopes);
+  const snapshots = await snapshotFreshness({ query }, row.user_id, Object.keys(access));
   return {
-    ok: true, status: "approved", name: row.name, access: grantsForScopes(row.scopes),
-    connection: { id: row.id, name: row.name, scopes: row.scopes, createdAt: row.created_at, lastUsedAt: row.last_used_at }
+    ok: true, status: "approved", name: row.name, access,
+    connection: { id: row.id, name: row.name, scopes: row.scopes, createdAt: row.created_at, lastUsedAt: row.last_used_at },
+    ...(Object.keys(snapshots).length ? { snapshots } : {})
   };
 }
 
@@ -132,8 +135,11 @@ async function dispatch(db: PoolClient, connection: Connection, name: string, in
   if (!allowed.includes(tool)) throw failure("wrong_app", { name: connection.name, tool, scopes: connection.scopes });
   validateInput(tool, input);
   if (name === "whoami") {
-    return { connection, scopes: connection.scopes, tools: allowed.map(item => item.name), snapshotApps:
-      snapshotApps.filter(app => connection.scopes.includes(`${app}.read`)) };
+    const copies = snapshotApps.filter(app => connection.scopes.includes(`${app}.read`));
+    return {
+      connection, scopes: connection.scopes, tools: allowed.map(item => item.name), snapshotApps: copies,
+      snapshots: await snapshotFreshness(db, connection.userId, copies)
+    };
   }
   if (name === "list_capabilities") return { tools: describeTools(connection.scopes) };
   if (name === "list_undo_history") {
@@ -165,7 +171,10 @@ async function dispatch(db: PoolClient, connection: Connection, name: string, in
   const output = handler(library, args);
   const result = output.result ?? output;
   const storage = snapshotApps.includes(app) ? "snapshot" : "cloud";
-  if (!writing) return { ...result, storage };
+  if (!writing) {
+    if (storage === "cloud") return { ...result, storage };
+    return { ...result, storage, snapshot: (await snapshotFreshness(db, connection.userId, [app]))[app] };
+  }
 
   const before = catalogMatch ? { movies: [] } : output.before!;
   const after = output.after!;

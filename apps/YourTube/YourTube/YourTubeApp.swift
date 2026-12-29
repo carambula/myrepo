@@ -80,6 +80,9 @@ struct YourTubeApp: App {
             )
             .minRadiusStyle()
             .ideasRageShake(app: .vid)
+            .agentSnapshotUpload(app: .vid) {
+                VideoAgentExportAdapter(context: sharedModelContainer.mainContext)
+            }
             .onOpenURL { url in
                 deepLinkVideoID = DeepLinkHandler.videoID(from: url)
             }

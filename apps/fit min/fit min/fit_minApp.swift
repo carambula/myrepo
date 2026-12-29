@@ -61,6 +61,9 @@ struct fit_minApp: App {
                 .preferredColorScheme(themeManager.currentTheme.isDark ? .dark : .light)
                 .themeBackground()
                 .ideasRageShake(app: .fit)
+                .agentSnapshotUpload(app: .fit) {
+                    TimerAgentExportAdapter(context: sharedModelContainer.mainContext)
+                }
                 .task {
                     TimerSoundService.shared.prewarm()
                     themeManager.syncFromCloud()

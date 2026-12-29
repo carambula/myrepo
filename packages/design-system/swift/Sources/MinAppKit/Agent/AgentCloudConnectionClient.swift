@@ -188,6 +188,24 @@ public struct AgentPairing: Identifiable, Hashable, Sendable, Decodable {
     }
 }
 
+/// Min Cloud's answer to a library upload.
+public struct AgentSnapshotReceipt: Equatable, Sendable, Decodable {
+    /// When Min Cloud last heard from a device about this library.
+    public let refreshedAt: Date
+    /// False when the device sent what it sent last time, so the copy was left as it is.
+    public let changed: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case refreshedAt, changed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        refreshedAt = try container.decode(Date.self, forKey: .refreshedAt)
+        changed = try container.decodeIfPresent(Bool.self, forKey: .changed) ?? true
+    }
+}
+
 /// Injectable transport so unit tests can stub Min Cloud without URLSession.
 @MainActor
 public protocol AgentCloudHTTPPerforming: AnyObject {
@@ -295,6 +313,18 @@ public final class AgentCloudConnectionClient {
         _ = try await request(path: "v1/agent/pairings/\(id)/deny", method: "POST")
     }
 
+    // MARK: - Library copy
+
+    /// Send this device's library for an app agents can only read as a copy.
+    /// `library` is the JSON object the app exports.
+    public func uploadSnapshot(app: AgentAppID, library: Data) async throws -> AgentSnapshotReceipt {
+        var body = Data(#"{"library":"#.utf8)
+        body.append(library)
+        body.append(Data("}".utf8))
+        let data = try await request(path: "v1/agent/snapshots/\(app.rawValue)", method: "PUT", rawBody: body)
+        return try decode(AgentSnapshotReceipt.self, from: data)
+    }
+
     // MARK: - Account
 
     public func signIn(email: String, password: String) async throws {
@@ -361,6 +391,7 @@ public final class AgentCloudConnectionClient {
         path: String,
         method: String,
         body: [String: Any]? = nil,
+        rawBody: Data? = nil,
         authorized: Bool = true
     ) async throws -> Data {
         let origin = session.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -377,9 +408,9 @@ public final class AgentCloudConnectionClient {
             }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        if let body {
+        if let payload = try rawBody ?? body.map({ try JSONSerialization.data(withJSONObject: $0) }) {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.httpBody = payload
         }
 
         let data: Data

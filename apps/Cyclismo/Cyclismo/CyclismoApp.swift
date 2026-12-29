@@ -32,6 +32,7 @@ struct CyclismoApp: App {
                 .minRadiusStyle()
                 .themeBackground()
                 .ideasRageShake(app: .cyc)
+                .agentSnapshotUpload(app: .cyc) { CyclingAgentService.shared }
                 .onOpenURL { url in
                     deepLinkURL = url
                 }

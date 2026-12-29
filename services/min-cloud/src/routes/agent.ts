@@ -143,8 +143,7 @@ router.post("/v1/agent/pair/status", async (req, res) => {
 
 router.put("/v1/agent/snapshots/:app", requireUser, async (req, res) => {
   try {
-    await importLibrary(owner(req), String(req.params.app), req.body?.library ?? req.body);
-    res.json({ ok: true });
+    res.json({ ok: true, ...(await importLibrary(owner(req), String(req.params.app), req.body?.library ?? req.body)) });
   } catch (error) {
     fail(res, error);
   }

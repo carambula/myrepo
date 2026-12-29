@@ -820,6 +820,10 @@ export function accessSummary(scopes) {
   return parts.length ? parts.join(', ') : 'nothing';
 }
 
+/** What an agent is told when it reads a device-only app whose device has sent nothing yet. */
+export const snapshotMissingNote = appId =>
+  `Min Cloud has no copy of ${APPS[appId].name} yet. The app sends one when it is opened on a device signed in to Min Cloud.`;
+
 const dayLabel = value => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? 'an earlier date'

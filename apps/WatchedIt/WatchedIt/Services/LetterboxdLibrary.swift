@@ -125,10 +125,11 @@ public final class LetterboxdLibrary: ObservableObject {
         guard MinCloudSettings.iCloudBackupEnabled else { throw BackupError.disabled }
         let record: CKRecord
         do {
-            record = try await cloud.record(for: recordID)
-            guard record.recordChangeTag == UserDefaults.standard.string(forKey: revisionKey) else {
+            let existing = try await cloud.record(for: recordID)
+            guard existing.recordChangeTag == UserDefaults.standard.string(forKey: revisionKey) else {
                 throw BackupError.changed
             }
+            record = existing
         } catch let error as CKError where error.code == .unknownItem {
             record = CKRecord(recordType: "MovLetterboxdLibrary", recordID: recordID)
         }

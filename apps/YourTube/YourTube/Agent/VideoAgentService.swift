@@ -87,8 +87,10 @@ final class VideoAgentService: AgentLibraryExporting {
             throw AgentKitError.notFound("No subscribed channel matched.")
         }
         channel.isUserSubscribed = false
+        // A predicate can compare against a plain value, not a property of another model object.
+        let unsubscribedID = channel.channelID
         let descriptor = FetchDescriptor<UserSubscription>(
-            predicate: #Predicate { $0.channelID == channel.channelID }
+            predicate: #Predicate { $0.channelID == unsubscribedID }
         )
         if let row = try context.fetch(descriptor).first {
             context.delete(row)

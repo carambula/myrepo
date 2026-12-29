@@ -198,28 +198,24 @@ export async function claimPairing(input: { code?: unknown; name?: unknown; toke
 }
 
 /**
- * Explain a token that is not an active connection: still waiting, declined,
- * expired, an account sign-in, or simply unknown to this server.
+ * Where a token with no connection stands. `approved` means the person has
+ * approved it, so its connection exists now even if a read just before this
+ * one missed it. Otherwise `pending` is set while the person has not decided,
+ * and `failure` says in plain words why the token opens nothing.
  */
-export async function tokenFailure(tokenHash: string) {
+export async function tokenState(tokenHash: string) {
   const { rows } = await query(
     "SELECT * FROM agent_pairings WHERE token_hash = $1 ORDER BY created_at DESC LIMIT 1", [tokenHash]
   );
   const row = rows[0];
+  const approved = row?.status === "approved";
+  const pending = row?.status === "claimed" && !isExpired(row) ? pendingView(row) : null;
   if (row?.status === "claimed") {
-    return isExpired(row) ? failure("approval_expired", { name: row.agent_name })
-      : failure("pending_approval", { name: row.agent_name, checkNumber: row.check_number });
+    const reason = pending ? "pending_approval" : "approval_expired";
+    return { approved, pending, failure: failure(reason, { name: row.agent_name, checkNumber: row.check_number }) };
   }
-  if (row?.status === "denied") return failure("declined", { name: row.agent_name });
-  if (row?.status === "cancelled") return failure("code_cancelled");
+  if (row?.status === "denied") return { approved, pending, failure: failure("declined", { name: row.agent_name }) };
+  if (row?.status === "cancelled") return { approved, pending, failure: failure("code_cancelled") };
   const session = await query("SELECT 1 FROM sessions WHERE token_hash = $1", [tokenHash]);
-  return failure(session.rowCount ? "session_token" : "token_unknown");
-}
-
-/** The pending request for a token, if the person has not decided yet. */
-export async function pendingForToken(tokenHash: string) {
-  const { rows } = await query(
-    "SELECT * FROM agent_pairings WHERE token_hash = $1 ORDER BY created_at DESC LIMIT 1", [tokenHash]
-  );
-  return rows[0]?.status === "claimed" && !isExpired(rows[0]) ? pendingView(rows[0]) : null;
+  return { approved, pending, failure: failure(session.rowCount ? "session_token" : "token_unknown") };
 }

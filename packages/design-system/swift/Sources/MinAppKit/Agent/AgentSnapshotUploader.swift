@@ -106,6 +106,9 @@ public final class AgentSnapshotUploader: ObservableObject {
 
         if let connections {
             guard hasAccess(connections) else { return .notShared }
+        } else if !force, let foundNoAccessAt, now().timeIntervalSince(foundNoAccessAt) < checkEvery {
+            // Recently told no agent has access: don't read the library just to not send it.
+            return .notShared
         }
 
         let library: Data
@@ -121,9 +124,6 @@ public final class AgentSnapshotUploader: ObservableObject {
         }
 
         if connections == nil {
-            if !force, let foundNoAccessAt, now().timeIntervalSince(foundNoAccessAt) < checkEvery {
-                return .notShared
-            }
             do {
                 guard hasAccess(try await client.list()) else { return .notShared }
             } catch {

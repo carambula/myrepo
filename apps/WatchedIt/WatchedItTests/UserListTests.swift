@@ -13,7 +13,7 @@ struct UserListTests {
     init() throws {
         container = try ModelContainer(
             for: MovieData.self, MovieState.self, DataSource.self, MovieDataSource.self, UserMovieData.self, SourceContent.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         )
         database = LocalDatabaseManager(modelContext: container.mainContext)
     }

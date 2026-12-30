@@ -100,11 +100,14 @@ jobs:
             CODE_SIGN_IDENTITY=- \
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM= \
+            | tee "$RUNNER_TEMP/mov-min-tests.log" \
             | xcbeautify --renderer github-actions || exit 1
 
-      - name: Show crash reports
+      # xcbeautify names a failed test but not what it expected.
+      - name: Show failures
         if: failure()
         run: |
+          grep -hE 'recorded an issue|Caught error|↳' "$RUNNER_TEMP/mov-min-tests.log" | head -100 || true
           for f in ~/Library/Logs/DiagnosticReports/WatchedIt*; do
             echo "===== $f ====="
             head -c 12000 "$f" || true

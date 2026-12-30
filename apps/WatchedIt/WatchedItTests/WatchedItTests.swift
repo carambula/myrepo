@@ -5,6 +5,7 @@
 //  Created by Aaron Carámbula on 11/16/25.
 //
 
+import Foundation
 import Testing
 @testable import WatchedIt
 

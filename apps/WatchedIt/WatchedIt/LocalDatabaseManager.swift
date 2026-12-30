@@ -2755,6 +2755,7 @@ public class LocalDatabaseManager: ObservableObject {
         }
 
         // Upsert movies (preserve user data)
+        let fuzzyCandidates = currentMovies.filter { !$0.isListOnly }
         var matchedLocalMovieIds = Set<String>()
         var localToBootstrapMatch: [String: String] = [:]
         var bootstrapToCurrentMovie: [String: MovieData] = [:]
@@ -2790,7 +2791,7 @@ public class LocalDatabaseManager: ObservableObject {
                     title: bootstrapMovie.title,
                     year: bootstrapMovie.year,
                     sourceIds: sourceIds,
-                    candidates: currentMovies,
+                    candidates: fuzzyCandidates,
                     candidateSourceIds: localMovieSourceIds
                 ) {
                     addTargets([fuzzyMatch])

@@ -173,12 +173,6 @@ struct UserListTests {
         #expect(contents.movies > 1000)
     }
 
-    @Test func TEMPORARY_readOnlyProbeOfAnOldStore() throws {
-        let configuration = ModelConfiguration(url: try copyOfOldStore(), allowsSave: false, cloudKitDatabase: .none)
-        let container = try ModelContainer(for: appSchema, configurations: [configuration])
-        #expect(try container.mainContext.fetch(FetchDescriptor<MovieData>()).count > 1000)
-    }
-
     @Test func aStoreFromBeforeTheseFieldsStillWorks() throws {
         let configuration = ModelConfiguration(schema: appSchema, url: try copyOfOldStore(), cloudKitDatabase: .none)
         let upgraded = try ModelContainer(for: appSchema, configurations: [configuration])

@@ -289,11 +289,14 @@ extension LocalDatabaseManager {
     }
 
     private func newEntry(from entry: SourceContent) -> MovListNewEntry {
-        MovListNewEntry(
+        // Min Cloud refuses a whole list over one blank title.
+        let title = [entry.movie?.title, entry.itemTitle].compactMap { $0 }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return MovListNewEntry(
             id: entry.entryId ?? UUID().uuidString,
             movieId: entry.movie?.id,
             tmdbId: entry.movie?.tmdbId,
-            title: entry.movie?.title ?? entry.itemTitle,
+            title: title,
             year: entry.movie?.year ?? entry.itemYear,
             posterPath: entry.movie?.posterPath,
             rank: entry.rank,

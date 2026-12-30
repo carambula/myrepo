@@ -7,8 +7,10 @@ import {
   AgentError, TOOLS, UNDO_TTL_MS, allScopes, expandScopes, failure, grantsForScopes, toolsForScopes, toolByName,
   validateInput
 } from "./agent-protocol.js";
+import { isListTool, prepareListCall } from "./agent-lists.js";
 import { tokenState } from "./agent-pairing.js";
 import { revertWrite, toolHandlers } from "./agent-tools.js";
+import { undoListWrite } from "./user-lists.js";
 import { loadLibrary, lockLibrary, resolveInput, saveLibrary, snapshotApps, snapshotFreshness } from "./agent-library.js";
 
 export { AgentError as AgentHttpError, TOOLS as AGENT_TOOLS };
@@ -121,19 +123,44 @@ async function undo(db: PoolClient, connection: Connection, input: Input) {
       name: connection.name, tool: { kind: "write", app: record.app, name: "undo" }, scopes: connection.scopes
     });
   }
-  const library = await loadLibrary(db, connection.userId, record.app, true);
-  revertWrite(library, record);
-  await saveLibrary(db, connection.userId, record.app, library, changedIds(record.before, record.after));
+  if (isListTool(record.tool)) {
+    await undoListWrite(db, connection.userId, record);
+  } else {
+    const library = await loadLibrary(db, connection.userId, record.app, true);
+    revertWrite(library, record);
+    await saveLibrary(db, connection.userId, record.app, library, changedIds(record.before, record.after));
+  }
   await db.query("UPDATE agent_undo SET undone_at = NOW() WHERE id = $1", [record.id]);
   return { undone: { id: record.id, tool: record.tool, app: record.app, summary: record.summary } };
 }
 
-async function dispatch(db: PoolClient, connection: Connection, name: string, input: Input): Promise<Input> {
+async function recordUndo(
+  db: PoolClient, connection: Connection, tool: string, app: string, change: { before: object; after: object; summary?: string }
+) {
+  const undoId = newId();
+  await db.query(
+    `INSERT INTO agent_undo (id, connection_id, tool, app, before, after, summary, expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [undoId, connection.id, tool, app, change.before, change.after, change.summary, new Date(Date.now() + UNDO_TTL_MS)]
+  );
+  return undoId;
+}
+
+function authorize(connection: Connection, name: string, input: Input) {
   const tool = toolByName(name);
   if (!tool) throw new AgentError("unknown_tool", `Unknown tool "${name}".`, 404);
   const allowed = toolsForScopes(connection.scopes);
   if (!allowed.includes(tool)) throw failure("wrong_app", { name: connection.name, tool, scopes: connection.scopes });
   validateInput(tool, input);
+  return { tool, allowed };
+}
+
+type ListCall = Awaited<ReturnType<typeof prepareListCall>>;
+
+async function dispatch(
+  db: PoolClient, connection: Connection, name: string, input: Input, listCall?: ListCall
+): Promise<Input> {
+  const { tool, allowed } = authorize(connection, name, input);
   if (name === "whoami") {
     const copies = snapshotApps.filter(app => connection.scopes.includes(`${app}.read`));
     return {
@@ -163,6 +190,11 @@ async function dispatch(db: PoolClient, connection: Connection, name: string, in
   if (writing) await lockLibrary(db, connection.userId);
   if (name === "undo") return undo(db, connection, input);
   const app = tool.app;
+  if (listCall) {
+    const { result, change } = await listCall(db);
+    if (!change) return { ...result, storage: "cloud" };
+    return { ...result, storage: "cloud", summary: change.summary, undoId: await recordUndo(db, connection, name, app, change) };
+  }
   const library = await loadLibrary(db, connection.userId, app, writing);
   const movieCount = library.movies.length;
   const args = await resolveInput(db, library, name, input);
@@ -179,12 +211,7 @@ async function dispatch(db: PoolClient, connection: Connection, name: string, in
   const before = catalogMatch ? { movies: [] } : output.before!;
   const after = output.after!;
   await saveLibrary(db, connection.userId, app, library, changedIds(before, after));
-  const undoId = newId();
-  await db.query(
-    `INSERT INTO agent_undo (id, connection_id, tool, app, before, after, summary, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [undoId, connection.id, name, app, before, after, output.summary, new Date(Date.now() + UNDO_TTL_MS)]
-  );
+  const undoId = await recordUndo(db, connection, name, app, { before, after, summary: output.summary });
   return { ...result, storage, ...(name === "record_podcast_listen" ? { recorded: true } : {}), summary: output.summary, undoId };
 }
 
@@ -195,8 +222,13 @@ export async function invokeForToken(token: string | null, name: string, args: I
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`;
   const details = [newId(), connection.id, connection.name, name, toolByName(name)?.app ?? null];
   try {
+    let listCall: ListCall | undefined;
+    if (isListTool(name)) {
+      authorize(connection, name, args);
+      listCall = await prepareListCall(connection, name, args);
+    }
     return await withTransaction(async db => {
-      const result = await dispatch(db, connection, name, args);
+      const result = await dispatch(db, connection, name, args, listCall);
       const active = await db.query(
         "UPDATE agent_connections SET last_used_at = NOW() WHERE id = $1 AND revoked_at IS NULL", [connection.id]
       );

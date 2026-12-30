@@ -46,7 +46,7 @@ Every read of a copy carries `snapshot.refreshedAt`, and `whoami` and `status` l
 
 | App | Tools |
 |-----|--------|
-| **mov min** (WatchedIt) | List / search / get, upsert, save, watched and rewatched flags, listened, owned, rating and notes |
+| **mov min** (WatchedIt) | List / search / get, upsert, save, watched and rewatched flags, listened, owned, rating and notes. Custom lists: list / get / create / add to / update / delete (Min Cloud only) |
 | **pod min** (PodLink) | List / search follows, follow / unfollow, edit notifications and playback, read and record listening history |
 | **vid min** (YourTube) | List subscriptions, subscribe / unsubscribe, read and set playback progress and completion |
 | **cyc min** (Cyclismo) | List races, set saved / watched / listened |
@@ -61,6 +61,29 @@ node min-agent.mjs spin list-bikes
 node min-agent.mjs fit create-timer --title Tabata --reps 8 --work-seconds 20 --rest-seconds 10
 node min-agent.mjs read export_fit_library
 ```
+
+### Custom movie lists
+
+`create_movie_list` makes a private list with its entries in one step. Put a long one in a file:
+
+```bash
+node min-agent.mjs mov create-movie-list --json @list.json
+```
+
+```json
+{
+  "title": "Underseen 2026",
+  "isRanked": true,
+  "seriesId": "big-picture-underseen",
+  "editionLabel": "2026",
+  "idempotencyKey": "underseen-2026-v1",
+  "entries": [
+    { "title": "NAZA", "year": 2026, "picker": "Amanda Dobbins", "category": "underseen", "rank": 1 }
+  ]
+}
+```
+
+An entry needs `movieId`, `tmdbId`, or `title` with `year`. A title is matched only when exactly one film has that title and year. Anything else is kept as written and returned in `unmatched` with a reason and candidates; settle it with `update_movie_list` and `entries: [{ "id": "…", "tmdbId": 123 }]`. A film already in the list under the same picker and category comes back in `duplicates`. Lists stay in the account: nothing is added to the shared catalog. `mov.read` covers reading lists and `mov.write` covers changing them. Undo is refused once someone else has changed the list. The local gateway does not have these actions.
 
 For bounded library lists, pass `nextOffset` back as `--offset` until null. Default lists can exclude inactive records. `export_<app>_library` returns **all** stored collections for one granted app in `library`. Never invent ids, measurements or user preferences.
 

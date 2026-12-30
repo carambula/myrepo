@@ -308,6 +308,14 @@ test('each app has a scoped read, write, complete export and handler for every a
   }
 });
 
+test('the local gateway leaves out actions that need a Min Cloud account', async () => {
+  const { gateway, token } = tempStore();
+  const { tools } = await gateway.call(token, 'whoami');
+  assert.ok(tools.includes('list_movies'));
+  assert.ok(!tools.includes('list_movie_lists'));
+  await assert.rejects(gateway.call(token, 'create_movie_list', { title: 'Heat' }), { code: 'unknown_tool' });
+});
+
 test('CLI runs typed, scoped actions, stdin JSON, disambiguation and undo across processes', () => {
   const { dir, token } = tempStore();
   const cli = (args, status = 0, input) => {

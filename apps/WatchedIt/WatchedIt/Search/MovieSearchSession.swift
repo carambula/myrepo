@@ -31,6 +31,8 @@ final class MovieSearchSession: ObservableObject {
     private let preferredStreamingServices: [String]
     private var movieSearchIndex: [String: String] = [:]
     private var sourceCache: [String: Set<String>] = [:]
+    /// By list, then by film. User lists only.
+    private var userListPlacements: [String: [String: [MovListPlacement]]] = [:]
     private var recomputeTask: Task<Void, Never>?
     private var indexBuildTask: Task<[String: String], Never>?
 
@@ -50,6 +52,7 @@ final class MovieSearchSession: ObservableObject {
 
         rebuildFilterOptions()
         sourceCache = Self.buildSourceCache(modelContext: modelContext)
+        userListPlacements = Self.buildUserListPlacements(modelContext: modelContext)
         let sourceNameByIdentifier = Self.buildSourceNameByIdentifier(modelContext: modelContext)
         sourceLineByMovieID = Self.buildSourceLineCache(
             movieToSourceIdentifiers: sourceCache,
@@ -85,6 +88,28 @@ final class MovieSearchSession: ObservableObject {
         update(&copy)
         filters = copy
         scheduleRecompute()
+    }
+
+    /// Pickers of the selected user list, in the order they appear in it.
+    var availablePickers: [String] { distinct(\.picker) }
+    var availableCategories: [String] { distinct(\.category) }
+
+    private func distinct(_ value: (MovListPlacement) -> String?) -> [String] {
+        var seen = Set<String>()
+        return selectedPlacements.values.flatMap { $0 }.sorted { $0.position < $1.position }
+            .compactMap(value).filter { seen.insert($0).inserted }
+    }
+
+    private var selectedPlacements: [String: [MovListPlacement]] {
+        filters.selectedListIdentifier.flatMap { userListPlacements[$0] } ?? [:]
+    }
+
+    /// The film's rank, picker and category while a user list is open, otherwise the lists it is in.
+    func contextLine(for movieID: String) -> String? {
+        let line = (selectedPlacements[movieID] ?? [])
+            .filter { $0.matches(picker: filters.selectedPicker, category: filters.selectedCategory) }
+            .map(\.line).filter { !$0.isEmpty }.joined(separator: ", ")
+        return line.isEmpty ? sourceLineByMovieID[movieID] : line
     }
 
     func clearFilters() {
@@ -131,6 +156,7 @@ final class MovieSearchSession: ObservableObject {
         let movieSnapshot = allMovies
         let indexSnapshot = movieSearchIndex
         let sourceCacheSnapshot = sourceCache
+        let placementsSnapshot = userListPlacements
         let restrictedMovieIDsSnapshot = restrictedMovieIDs
         let preferredSnapshot = preferredStreamingServices
 
@@ -154,7 +180,8 @@ final class MovieSearchSession: ObservableObject {
                     filters: mutableFilters,
                     movieSearchIndex: indexSnapshot,
                     sourceCache: sourceCacheSnapshot,
-                    restrictedMovieIDs: restrictedMovieIDsSnapshot
+                    restrictedMovieIDs: restrictedMovieIDsSnapshot,
+                    userListPlacements: placementsSnapshot
                 )
             }.value
             guard !Task.isCancelled else { return }
@@ -193,6 +220,13 @@ final class MovieSearchSession: ObservableObject {
         }
 
         return cache
+    }
+
+    private static func buildUserListPlacements(modelContext: ModelContext) -> [String: [String: [MovListPlacement]]] {
+        let lists = (try? modelContext.fetch(FetchDescriptor<DataSource>(predicate: #Predicate { $0.type == "local" }))) ?? []
+        return Dictionary(lists.map { list in
+            (list.identifier, MovListPlacement.byMovie((list.sourceContents ?? []).map(\.placementEntry), isRanked: list.isRankedList))
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     private static func buildSourceNameByIdentifier(modelContext: ModelContext) -> [String: String] {

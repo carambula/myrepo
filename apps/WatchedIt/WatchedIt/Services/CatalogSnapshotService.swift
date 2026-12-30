@@ -8,7 +8,24 @@
 import Foundation
 import SwiftData
 
+/// One year of a series, or any other edition.
+struct CollectionEdition: Identifiable, Equatable {
+    let sourceIdentifier: String
+    let label: String
+    let title: String
+    let subtitle: String?
+    let isRankedList: Bool
+    let movies: [Movie]
+
+    var id: String { sourceIdentifier }
+}
+
 struct CollectionSection: Identifiable, Equatable {
+    enum Group: String {
+        case core = "Core"
+        case mine = "Mine"
+    }
+
     let id: String
     let title: String
     let subtitle: String?
@@ -18,6 +35,40 @@ struct CollectionSection: Identifiable, Equatable {
     /// Full set used when the section header opens search. Nil means use the
     /// source list filter (`sourceIdentifier`) or fall back to `movies`.
     let headerSearchMovieIDs: Set<String>?
+    /// Nil for the shelves above the lists.
+    var group: Group? = nil
+    /// Every edition of a series, newest first, when this row stands for more than one list.
+    var editions: [CollectionEdition] = []
+
+    /// Rows of one series become one row, where the first of them was.
+    static func collapsingSeries(_ lists: [(section: CollectionSection, seriesId: String?, editionLabel: String?)]) -> [CollectionSection] {
+        var editionsBySeries: [String: [CollectionEdition]] = [:]
+        for list in lists {
+            guard let series = list.seriesId, let identifier = list.section.sourceIdentifier else { continue }
+            editionsBySeries[series, default: []].append(CollectionEdition(
+                sourceIdentifier: identifier,
+                label: list.editionLabel ?? list.section.title,
+                title: list.section.title,
+                subtitle: list.section.subtitle,
+                isRankedList: list.section.isRankedList,
+                movies: list.section.movies
+            ))
+        }
+        var used = Set<String>()
+        return lists.compactMap { list in
+            guard let series = list.seriesId, let editions = editionsBySeries[series], editions.count > 1 else {
+                return list.section
+            }
+            guard used.insert(series).inserted else { return nil }
+            let newestFirst = editions.sorted { $0.label.compare($1.label, options: .numeric) == .orderedDescending }
+            let newest = newestFirst[0]
+            return CollectionSection(
+                id: "series-\(series)", title: newest.title, subtitle: newest.subtitle,
+                sourceIdentifier: newest.sourceIdentifier, isRankedList: newest.isRankedList, movies: newest.movies,
+                headerSearchMovieIDs: nil, group: list.section.group, editions: newestFirst
+            )
+        }
+    }
 }
 
 struct CatalogSnapshot {
@@ -37,6 +88,13 @@ final class CatalogSnapshotService {
         let type: String
         let isRankedList: Bool
         let isEnabled: Bool
+        var userList: UserList?
+
+        struct UserList {
+            let seriesId: String?
+            let editionLabel: String?
+            let summary: String?
+        }
     }
 
     private struct SourceIndexData {
@@ -44,6 +102,7 @@ final class CatalogSnapshotService {
         let rankBySourceIdentifier: [String: [String: Int]]
         let latestPodcastDateBySourceIdentifier: [String: [String: Date]]
         let latestGroupKeyBySourceIdentifier: [String: [String: String]]
+        var positionByUserList: [String: [String: Double]] = [:]
     }
 
     func buildSnapshot(
@@ -58,7 +117,15 @@ final class CatalogSnapshotService {
                 name: $0.name,
                 type: $0.type,
                 isRankedList: ClosetPicksSource.resolvesAsRankedList($0.isRankedList, identifier: $0.identifier),
-                isEnabled: $0.isEnabled
+                isEnabled: $0.isEnabled,
+                userList: $0.isLocalList ? SourceSummary.UserList(
+                    seriesId: $0.seriesId,
+                    editionLabel: $0.editionLabel,
+                    summary: MovListProvenance.summary(
+                        createdBy: $0.createdBy,
+                        unmatched: ($0.sourceContents ?? []).filter { $0.movie == nil }.count
+                    )
+                ) : nil
             )
         }
         let sourceNameByIdentifier = Dictionary(uniqueKeysWithValues: sourceSummaries.map { ($0.identifier, $0.name) })
@@ -146,7 +213,28 @@ final class CatalogSnapshotService {
             )
         }
 
+        var userLists: [(section: CollectionSection, seriesId: String?, editionLabel: String?)] = []
         for source in orderedSourceSummaries {
+            if let userList = source.userList {
+                let positions = sourceIndexData.positionByUserList[source.identifier] ?? [:]
+                let listMovies = positions.sorted { $0.value < $1.value }.compactMap { movieByIdentifier[$0.key] }
+                // An empty list still shows, or one just made would seem to have vanished.
+                userLists.append((
+                    CollectionSection(
+                        id: "source-\(source.identifier)",
+                        title: source.name,
+                        subtitle: userList.summary,
+                        sourceIdentifier: source.identifier,
+                        isRankedList: source.isRankedList,
+                        movies: Array(listMovies.prefix(25)),
+                        headerSearchMovieIDs: nil,
+                        group: .mine
+                    ),
+                    userList.seriesId,
+                    userList.editionLabel
+                ))
+                continue
+            }
             let sectionMovies = moviesForSource(
                 source,
                 allMovies: movieByIdentifier,
@@ -164,10 +252,12 @@ final class CatalogSnapshotService {
                     sourceIdentifier: source.identifier,
                     isRankedList: source.isRankedList,
                     movies: Array(sectionMovies.prefix(25)),
-                    headerSearchMovieIDs: nil
+                    headerSearchMovieIDs: nil,
+                    group: .core
                 )
             )
         }
+        sections += CollectionSection.collapsingSeries(userLists)
 
         return CatalogSnapshot(
             sections: sections,
@@ -190,6 +280,7 @@ final class CatalogSnapshotService {
         var rankBySourceIdentifier: [String: [String: Int]] = [:]
         var latestPodcastDateBySourceIdentifier: [String: [String: Date]] = [:]
         var latestGroupKeyBySourceIdentifier: [String: [String: String]] = [:]
+        var positionByUserList: [String: [String: Double]] = [:]
 
         let descriptor = FetchDescriptor<MovieData>()
         let movieDataList = (try? modelContext.fetch(descriptor)) ?? []
@@ -203,6 +294,12 @@ final class CatalogSnapshotService {
                 guard let source = content.source else { continue }
                 let sourceIdentifier = source.identifier
                 sourceIdentifiers.insert(sourceIdentifier)
+
+                if source.isLocalList {
+                    let known = positionByUserList[sourceIdentifier]?[movieIdentifier] ?? .infinity
+                    positionByUserList[sourceIdentifier, default: [:]][movieIdentifier] = min(known, content.position)
+                    continue
+                }
 
                 if let rank = content.rank {
                     rankBySourceIdentifier[sourceIdentifier, default: [:]][movieIdentifier] = rank
@@ -266,7 +363,8 @@ final class CatalogSnapshotService {
             movieToSourceIdentifiers: movieToSourceIdentifiers,
             rankBySourceIdentifier: rankBySourceIdentifier,
             latestPodcastDateBySourceIdentifier: latestPodcastDateBySourceIdentifier,
-            latestGroupKeyBySourceIdentifier: latestGroupKeyBySourceIdentifier
+            latestGroupKeyBySourceIdentifier: latestGroupKeyBySourceIdentifier,
+            positionByUserList: positionByUserList
         )
     }
 

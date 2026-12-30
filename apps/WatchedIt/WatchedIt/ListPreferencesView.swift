@@ -130,8 +130,7 @@ struct ListPreferencesView: View {
     
     private func syncPreferredLists() {
         guard ListPreferences.hasInitialized() else { return }
-        let existingIds = Set(allDataSources.map { $0.identifier })
-        let filtered = preferredListIds.filter { existingIds.contains($0) }
+        let filtered = ListPreferences.removingUnknown(from: preferredListIds, existing: allDataSources.map(\.identifier))
         if filtered != preferredListIds {
             preferredListIds = filtered
         }
@@ -170,10 +169,14 @@ struct ListPreferencesView: View {
     }
     
     private func movePreferredLists(from source: IndexSet, to destination: Int) {
-        preferredListIds.move(fromOffsets: source, toOffset: destination)
+        var visible = preferredLists.map(\.identifier)
+        visible.move(fromOffsets: source, toOffset: destination)
+        preferredListIds = ListPreferences.reordering(preferredListIds, visible: visible)
     }
     
     private func deletePreferredLists(at offsets: IndexSet) {
-        preferredListIds.remove(atOffsets: offsets)
+        let visible = preferredLists.map(\.identifier)
+        let removed = Set(offsets.map { visible[$0] })
+        preferredListIds.removeAll { removed.contains($0) }
     }
 }

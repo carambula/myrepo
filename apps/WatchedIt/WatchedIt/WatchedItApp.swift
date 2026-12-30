@@ -37,6 +37,8 @@ final class MinCloudAppDelegate: NSObject, UIApplicationDelegate {
 struct WatchedItApp: App {
     let sharedModelContainer: ModelContainer = AppDataBootstrapper.makeSharedModelContainer()
     @ObservedObject private var themeManager = ThemeManager.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var wasInBackground = false
     private let perfLoggingDefaultsKey = "perf_logging_enabled"
     #if os(iOS)
     @UIApplicationDelegateAdaptor(MinCloudAppDelegate.self) private var appDelegate
@@ -58,6 +60,13 @@ struct WatchedItApp: App {
                 .environmentObject(ThemeManager.shared)
                 .task {
                     await performInitialLoad()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { wasInBackground = true }
+                    guard phase == .active, wasInBackground else { return }
+                    wasInBackground = false
+                    // A connected agent may have made or changed a list since.
+                    Task { await MinCloudListSync.shared.syncNow() }
                 }
         }
         .modelContainer(sharedModelContainer)
@@ -174,6 +183,7 @@ struct WatchedItApp: App {
             } else {
                 await MinCloudClient.shared.registerDevice()
             }
+            await MinCloudListSync.shared.syncNow()
         }
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 struct MinCloudAccountView: View {
     @State private var email = MinCloudSettings.email ?? ""
@@ -8,6 +9,9 @@ struct MinCloudAccountView: View {
     @State private var isWorking = false
     @State private var confirmDisconnect = false
     @State private var iCloudBackupEnabled = MinCloudSettings.iCloudBackupEnabled
+    @State private var showListUpload = false
+    @Query(filter: #Predicate<DataSource> { $0.type == "local" && $0.accountKey == nil }, sort: \DataSource.name)
+    private var deviceLists: [DataSource]
 
     var body: some View {
         List {
@@ -19,6 +23,10 @@ struct MinCloudAccountView: View {
             Section {
                 if MinCloudSettings.isSignedIn {
                     LabeledContent("Signed in as", value: MinCloudSettings.handle.map { "@\($0)" } ?? MinCloudSettings.email ?? "account")
+                    if !deviceLists.isEmpty {
+                        Button("Add this device's lists", systemImage: DesignSystem.Icon.listRectangle) { showListUpload = true }
+                            .disabled(isWorking)
+                    }
                     Button(role: .destructive) {
                         Task { await prepareSignOut() }
                     } label: {
@@ -79,6 +87,7 @@ struct MinCloudAccountView: View {
         } message: {
             Text("Pending Letterboxd changes on this device will be discarded. Your private imports will remain.")
         }
+        .sheet(isPresented: $showListUpload) { UploadListsView(lists: deviceLists) }
         .onChange(of: iCloudBackupEnabled) { _, enabled in
             MinCloudSettings.iCloudBackupEnabled = enabled
         }
@@ -90,6 +99,8 @@ struct MinCloudAccountView: View {
         do {
             _ = try await MinCloudClient.shared.login(email: email, password: password)
             await MinCloudLibrarySync.shared.syncOnSignIn()
+            await MinCloudListSync.shared.syncNow()
+            showListUpload = !deviceLists.isEmpty
             statusMessage = "Signed in. Catalog and library now sync through Min Cloud."
         } catch {
             statusMessage = error.localizedDescription
@@ -106,6 +117,8 @@ struct MinCloudAccountView: View {
                 displayName: displayName.isEmpty ? nil : displayName
             )
             await MinCloudLibrarySync.shared.syncOnSignIn()
+            await MinCloudListSync.shared.syncNow()
+            showListUpload = !deviceLists.isEmpty
             statusMessage = "Account created. This device will prefer Min Cloud and keep local fetch as backup."
         } catch {
             statusMessage = error.localizedDescription
@@ -137,6 +150,7 @@ struct MinCloudAccountView: View {
             }
         }
         await MinCloudClient.shared.logout()
+        MinCloudListSync.shared.signedOut()
         statusMessage = notice
     }
 }

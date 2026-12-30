@@ -83,6 +83,26 @@ jobs:
       - name: Build every iOS app that links MinAppKit
         run: bash .github/scripts/build_apps.sh
 
+      - name: Select iPhone simulator
+        id: sim
+        run: |
+          DESTINATION="$(python3 .github/scripts/iphone_simulator.py)"
+          echo "Using destination: $DESTINATION"
+          echo "destination=$DESTINATION" >> "$GITHUB_OUTPUT"
+
+      # The store is on device, so only this shows that lists survive catalog sync, merges and upgrades.
+      - name: Test mov min
+        run: |
+          set -o pipefail
+          env PATH="/usr/bin:/bin:/usr/sbin:/sbin" xcodebuild test \
+            -project apps/WatchedIt/WatchedIt.xcodeproj \
+            -scheme WatchedIt \
+            -only-testing:WatchedItTests \
+            -destination '${{ steps.sim.outputs.destination }}' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            | xcbeautify --renderer github-actions || exit 1
+
   spinmin:
     name: SpinMin build and test
     # Same macOS 15 image and Xcode as macos-15, on Intel. GitHub keeps cancelling macos-15 (arm64)

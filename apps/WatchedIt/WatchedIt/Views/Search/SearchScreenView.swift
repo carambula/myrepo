@@ -90,7 +90,7 @@ struct SearchScreenView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let session {
-                dynamicSearchControls(session: session)
+                SearchSessionObserver(session: session) { dynamicSearchControls(session: session) }
                     .opacity(isPullToDismissVisible ? 0 : 1)
                     .offset(y: isPullToDismissVisible ? 120 : 0)
                     .allowsHitTesting(!isPullToDismissVisible)
@@ -494,6 +494,8 @@ struct SearchScreenView: View {
             availablePhysicalMediaFilters: session.availablePhysicalMediaFilters,
             preferredStreamingServices: preferredStreamingServices,
             preferredDataSources: preferredDataSources,
+            availablePickers: session.availablePickers,
+            availableCategories: session.availableCategories,
             controlSize: searchControlSize,
             presentation: presentation
         )
@@ -629,6 +631,10 @@ struct SearchScreenView: View {
                 $0.selectedListIdentifier = nil
                 $0.sortOption = .episodeDateDesc
             }
+        case .picker:
+            session.updateFilters { $0.selectedPicker = nil }
+        case .category:
+            session.updateFilters { $0.selectedCategory = nil }
         case .streamingService:
             session.updateFilters { $0.selectedStreamingService = nil }
         case .theatrical:
@@ -650,6 +656,8 @@ private enum ActiveSearchToken: Identifiable, Hashable {
     case person(String)
     case releaseYear(Int)
     case list(String)
+    case picker(String)
+    case category(String)
     case streamingService(String)
     case theatrical(TheatricalFilter)
     case period(Int)
@@ -673,6 +681,10 @@ private enum ActiveSearchToken: Identifiable, Hashable {
             return "year:\(year)"
         case .list(let identifier):
             return "list:\(identifier.lowercased())"
+        case .picker(let picker):
+            return "picker:\(picker.lowercased())"
+        case .category(let category):
+            return "category:\(category.lowercased())"
         case .streamingService(let service):
             return "stream:\(service.lowercased())"
         case .theatrical(let filter):
@@ -690,6 +702,15 @@ private struct ActiveSearchTokenItem: Identifiable {
     let label: String
 
     var id: String { token.id }
+}
+
+/// The screen keeps its session in `@State`, which does not notice changes inside it. Menus that
+/// depend on the chosen list have to be drawn again when the filters change.
+private struct SearchSessionObserver<Content: View>: View {
+    @ObservedObject var session: MovieSearchSession
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
 }
 
 private struct SearchResultsContent: View {
@@ -745,7 +766,7 @@ private struct SearchResultsContent: View {
                             SearchResultRow(
                                 movie: movie,
                                 preferredStreamingServices: preferredStreamingServices,
-                                sourcesAndListsLine: session.sourceLineByMovieID[movie.id]
+                                sourcesAndListsLine: session.contextLine(for: movie.id)
                             ) {
                                 onTapMovie(movie)
                             }
@@ -830,6 +851,12 @@ private struct SearchResultsContent: View {
             let sourceNameByIdentifier = Dictionary(uniqueKeysWithValues: allDataSources.map { ($0.identifier, $0.name) })
             let displayName = sourceNameByIdentifier[selectedListIdentifier] ?? selectedListIdentifier
             items.append(ActiveSearchTokenItem(token: .list(selectedListIdentifier), label: displayName))
+        }
+        if let selectedPicker = filters.selectedPicker {
+            items.append(ActiveSearchTokenItem(token: .picker(selectedPicker), label: selectedPicker))
+        }
+        if let selectedCategory = filters.selectedCategory {
+            items.append(ActiveSearchTokenItem(token: .category(selectedCategory), label: selectedCategory))
         }
         if let selectedStreamingService = filters.selectedStreamingService, !selectedStreamingService.isEmpty {
             items.append(ActiveSearchTokenItem(token: .streamingService(selectedStreamingService), label: selectedStreamingService))

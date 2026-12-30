@@ -8,6 +8,7 @@ import { defaultMigrationsDir, runMigrations } from "./migrate.js";
 import { requireAdmin, requireCron } from "./auth.js";
 import { markInterruptedJobs, runNamedJob, startJobScheduler } from "./jobs.js";
 import platformRouter from "./routes/platform.js";
+import listsRouter from "./routes/lists.js";
 import movRouter from "./routes/mov.js";
 import letterboxdRouter from "./routes/letterboxd.js";
 import podRouter from "./routes/pod.js";
@@ -45,6 +46,7 @@ app.get("/health", async (_req, res) => {
 app.use(agentRouter);
 app.use(feedbackRouter);
 app.use("/v1", platformRouter);
+app.use("/v1/me/lists", listsRouter);
 app.use("/v1/mov", movRouter);
 app.use("/v1/pod", podRouter);
 app.use("/v1/admin", requireAdmin, adminRouter);

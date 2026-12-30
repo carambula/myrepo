@@ -98,6 +98,9 @@ mincloud.baseURL = http://localhost:4000
 - `POST /v1/admin/jobs/mov.closet.rematch` — start Closet Picks rematch (returns immediately). Progress is written to `job_runs.stats` and shown on `/v1/admin/health` as `progressLabel`. A second start while one is running returns `already_running`.
 - `POST /v1/admin/jobs/mov.closet.youtube` — attach Closet Picks YouTube episode URLs to existing catalog rows (no Criterion re-scrape). Movie detail then deep links to `vidmin://watch?v=` / YouTube.
 - `GET /v1/me/library/mov` `GET /v1/me/library/pod` — pull on sign-in. Mov library items include `isSaved`, `isRewatched`, `isListened`, `isOwnedDisc`. Want is Saved and not owned.
+- `GET /v1/me/lists` — the signed-in person's custom movie lists with `revision`, counts and, for deleted lists, `deletedAt`. A device compares revisions and fetches the lists that changed with `GET /v1/me/lists/:id`.
+- `POST /v1/me/lists` creates a list, with `entries` in the same transaction. Client-supplied list and entry `id`s and an `Idempotency-Key` header make a retry safe. `PATCH` and `DELETE /v1/me/lists/:id` edit and delete it.
+- `POST /v1/me/lists/:id/entries` (one entry or `{ "entries": [] }`), `PATCH` and `DELETE /v1/me/lists/:id/entries/:entryId`, `PUT /v1/me/lists/:id/entries/order` with `{ "entryIds": [] }`. Omitted fields keep their value, `null` clears, and a request that changes nothing keeps the revision. Someone else's list is a 404. Lists are private and never enter the catalog.
 - `POST /v1/admin/pod/import` with PodLink `DefaultPodcasts.json`
 - `POST /v1/admin/mov/physical-media` with WatchedIt `physical_media.json`
 - `GET /v1/pod/catalog` `GET /v1/pod/feeds?url=`

@@ -153,21 +153,36 @@ struct UserListTests {
     }
 
     /// The bundled store was written before user lists had fields of their own, as every installed one was.
-    @Test func aStoreFromBeforeTheseFieldsStillOpens() throws {
+    private func copyOfOldStore() throws -> URL {
         let bundled = try #require(Bundle.main.url(forResource: "bootstrap_database", withExtension: "store"))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         let store = folder.appendingPathComponent("old.store")
         try FileManager.default.copyItem(at: bundled, to: store)
+        return store
+    }
 
-        let schema = Schema([
-            MovieModel.self, MovieData.self, MovieState.self, DataSource.self, MovieDataSource.self, UserMovieData.self,
-            SourceContent.self, BootstrapVersion.self
-        ])
-        let upgraded = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: store, cloudKitDatabase: .none))
+    private let appSchema = Schema([
+        MovieModel.self, MovieData.self, MovieState.self, DataSource.self, MovieDataSource.self, UserMovieData.self,
+        SourceContent.self, BootstrapVersion.self
+    ])
+
+    /// Startup replaces a store it cannot read, so failing here would cost people their library.
+    @Test func startupCanReadAStoreFromBeforeTheseFields() throws {
+        let contents = try AppDataBootstrapper.storeContents(at: copyOfOldStore(), schema: appSchema)
+        #expect(contents.movies > 1000)
+    }
+
+    @Test func TEMPORARY_readOnlyProbeOfAnOldStore() throws {
+        let configuration = ModelConfiguration(url: try copyOfOldStore(), allowsSave: false, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: appSchema, configurations: [configuration])
+        #expect(try container.mainContext.fetch(FetchDescriptor<MovieData>()).count > 1000)
+    }
+
+    @Test func aStoreFromBeforeTheseFieldsStillWorks() throws {
+        let configuration = ModelConfiguration(schema: appSchema, url: try copyOfOldStore(), cloudKitDatabase: .none)
+        let upgraded = try ModelContainer(for: appSchema, configurations: [configuration])
         let old = upgraded.mainContext
-        #expect(try old.fetchCount(FetchDescriptor<MovieData>()) > 1000)
         #expect(try old.fetchCount(FetchDescriptor<MovieData>(predicate: #Predicate { $0.isListOnly })) == 0)
         let source = try #require(old.fetch(FetchDescriptor<DataSource>()).first)
         #expect(source.accountKey == nil && source.revision == 0)

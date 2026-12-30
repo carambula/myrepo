@@ -104,9 +104,59 @@ jobs:
             | xcbeautify --renderer github-actions || exit 1
 
       # xcbeautify names a failed test but not what it expected.
-      - name: Show failures
+      - name: Show mov min failures
         if: failure()
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/mov-min.xcresult" || true
+
+      # One runner for all five: macOS runners are the scarce part, not the minutes.
+      - name: Build every iOS app that links MinAppKit
+        run: bash .github/scripts/build_apps.sh
+
+  spinmin:
+    name: SpinMin build and test
+    # Same macOS 15 image and Xcode as macos-15, on Intel. GitHub keeps cancelling macos-15 (arm64)
+    # jobs unstarted: "The job was not acquired by Runner of type hosted even after multiple attempts".
+    runs-on: macos-15-intel
+    defaults:
+      run:
+        working-directory: apps/SpinMin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Select iPhone simulator
+        id: sim
+        run: |
+          DESTINATION="$(python3 "$GITHUB_WORKSPACE/.github/scripts/iphone_simulator.py")"
+          echo "Using destination: $DESTINATION"
+          echo "destination=$DESTINATION" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project SpinMin.xcodeproj \
+            -scheme SpinMin \
+            -destination '${{ steps.sim.outputs.destination }}' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            | xcbeautify --renderer github-actions || exit 1
+
+      - name: Test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project SpinMin.xcodeproj \
+            -scheme SpinMin \
+            -destination '${{ steps.sim.outputs.destination }}' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            | xcbeautify --renderer github-actions || exit 1
 
       - name: Show crash reports
         if: failure()

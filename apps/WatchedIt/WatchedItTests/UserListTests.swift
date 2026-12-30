@@ -152,6 +152,32 @@ struct UserListTests {
         #expect(database.userLists().map(\.name) == ["Mine"])
     }
 
+    /// The bundled store was written before user lists had fields of their own, as every installed one was.
+    @Test func aStoreFromBeforeTheseFieldsStillOpens() throws {
+        let bundled = try #require(Bundle.main.url(forResource: "bootstrap_database", withExtension: "store"))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = folder.appendingPathComponent("old.store")
+        try FileManager.default.copyItem(at: bundled, to: store)
+
+        let schema = Schema([
+            MovieModel.self, MovieData.self, MovieState.self, DataSource.self, MovieDataSource.self, UserMovieData.self,
+            SourceContent.self, BootstrapVersion.self
+        ])
+        let upgraded = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: store, cloudKitDatabase: .none))
+        let old = upgraded.mainContext
+        #expect(try old.fetchCount(FetchDescriptor<MovieData>()) > 1000)
+        #expect(try old.fetchCount(FetchDescriptor<MovieData>(predicate: #Predicate { $0.isListOnly })) == 0)
+        let source = try #require(old.fetch(FetchDescriptor<DataSource>()).first)
+        #expect(source.accountKey == nil && source.revision == 0)
+
+        let upgradedDatabase = LocalDatabaseManager(modelContext: old)
+        let film = try #require(old.fetch(FetchDescriptor<MovieData>()).first)
+        let list = try #require(upgradedDatabase.createUserList(name: "After the upgrade", isRanked: false, adding: film.id))
+        #expect(list.listEntries.count == 1)
+    }
+
     @Test func aUserListFiltersByPickerAndKeepsItsOrder() {
         func film(_ id: String) -> Movie { MovieData(id: id, title: id).toMovie() }
         func at(_ position: Double, _ picker: String) -> MovListPlacement {

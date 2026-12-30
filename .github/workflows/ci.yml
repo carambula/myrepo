@@ -79,10 +79,6 @@ jobs:
       - name: Select Xcode 26
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
 
-      # One runner for all five: macOS runners are the scarce part, not the minutes.
-      - name: Build every iOS app that links MinAppKit
-        run: bash .github/scripts/build_apps.sh
-
       - name: Select iPhone simulator
         id: sim
         run: |
@@ -91,6 +87,8 @@ jobs:
           echo "destination=$DESTINATION" >> "$GITHUB_OUTPUT"
 
       # The store is on device, so only this shows that lists survive catalog sync, merges and upgrades.
+      # Signed to run locally: the tests run inside the app, and CloudKit stops an app that has no
+      # iCloud entitlement.
       - name: Test mov min
         run: |
           set -o pipefail
@@ -99,9 +97,23 @@ jobs:
             -scheme WatchedIt \
             -only-testing:WatchedItTests \
             -destination '${{ steps.sim.outputs.destination }}' \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM= \
             | xcbeautify --renderer github-actions || exit 1
+
+      - name: Show crash reports
+        if: failure()
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/WatchedIt*; do
+            echo "===== $f ====="
+            head -c 12000 "$f" || true
+          done 2>/dev/null || true
+
+      # One runner for all five: macOS runners are the scarce part, not the minutes.
+      - name: Build every iOS app that links MinAppKit
+        if: always()
+        run: bash .github/scripts/build_apps.sh
 
   spinmin:
     name: SpinMin build and test

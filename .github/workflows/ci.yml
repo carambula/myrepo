@@ -112,7 +112,6 @@ jobs:
 
       # One runner for all five: macOS runners are the scarce part, not the minutes.
       - name: Build every iOS app that links MinAppKit
-        if: ${{ !cancelled() }}
         run: bash .github/scripts/build_apps.sh
 
   spinmin:

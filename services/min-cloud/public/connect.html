@@ -15,29 +15,40 @@
     </header>
     <main>
       <div class="hero">
-        <h1>Connect an agent</h1>
-        <p class="lede">
-          This link carries a one-time code for the min apps. It is not a password or a token,
-          and it does nothing until a person approves it in the app.
-        </p>
+        <h1>Connect an assistant</h1>
+        <p class="lede">Add Min Cloud to your assistant once. There is nothing to download.</p>
       </div>
-      <section class="panel stack pairing-help">
-        <p>If you are an agent, run these two commands. Use the full link you were given, including the part after <code>#</code>.</p>
-        <code class="pair-command" id="download">curl -fsSLO https://min-cloud-production.up.railway.app/min-agent.mjs</code>
-        <code class="pair-command" id="command">node min-agent.mjs connect "THE-FULL-LINK-YOU-WERE-GIVEN"</code>
-        <p>
-          The command prints a four-digit check number and waits. Tell your person that number.
-          They approve where they got this link: in a min app under Settings, Agent Access, or on this
-          site under Account. They choose which apps you can use.
-        </p>
-        <p class="meta">
-          The CLI needs Node 18 or later. It creates its own token and keeps it in a private file;
-          nobody copies or sees it. Afterwards, <code>node min-agent.mjs status</code> shows what you can use.
-        </p>
-      </section>
+      <div class="stack">
+        <section class="panel stack pairing-help">
+          <h2>Add it as a connector</h2>
+          <p>In your assistant's settings, add a custom connector (sometimes called an MCP server) with this address:</p>
+          <code class="pair-command" id="connector">https://min-cloud-production.up.railway.app/mcp</code>
+          <p>A Min Cloud page opens. Sign in, choose which apps it can use, and approve.</p>
+        </section>
+        <section class="panel stack pairing-help">
+          <h2>For agents that run commands</h2>
+          <p>
+            This link carries a one-time code for the min apps. It is not a password or a token,
+            and it does nothing until a person approves it in the app.
+          </p>
+          <p>If you are an agent, run these two commands. Use the full link you were given, including the part after <code>#</code>.</p>
+          <code class="pair-command" id="download">curl -fsSLO https://min-cloud-production.up.railway.app/min-agent.mjs</code>
+          <code class="pair-command" id="command">node min-agent.mjs connect "THE-FULL-LINK-YOU-WERE-GIVEN"</code>
+          <p>
+            The command prints a four-digit check number and waits. Tell your person that number.
+            They approve where they got this link: in a min app under Settings, Agent Access, or on this
+            site under Account. They choose which apps you can use.
+          </p>
+          <p class="meta">
+            The CLI needs Node 18 or later. It creates its own token and keeps it in a private file;
+            nobody copies or sees it. Afterwards, <code>node min-agent.mjs status</code> shows what you can use.
+          </p>
+        </section>
+      </div>
     </main>
     <script>
       const code = location.hash.slice(1).toUpperCase().replace(/[^0-9A-Z-]/g, "");
+      document.getElementById("connector").textContent = `${location.origin}/mcp`;
       document.getElementById("download").textContent = `curl -fsSLO ${location.origin}/min-agent.mjs`;
       if (code) {
         document.getElementById("command").textContent = `node min-agent.mjs connect ${location.origin}/connect#${code}`;

@@ -33,7 +33,7 @@ const fail = (res: import("express").Response, error: unknown) => {
 };
 
 router.get("/agent.json", (_req, res) => {
-  res.json({ cli: "/min-agent.mjs", account: "/#account", catalog: "/tools", invoke: "/invoke", tools: describeTools() });
+  res.json({ cli: "/min-agent.mjs", mcp: "/mcp", account: "/#account", catalog: "/tools", invoke: "/invoke", tools: describeTools() });
 });
 
 router.get("/tools", async (req, res) => {
@@ -68,7 +68,10 @@ const owner = (req: Request) => (req as Request & { user: AuthUser }).user.id;
 router.get("/v1/agent/connections", requireUser, async (req, res) => {
   const result = await query(
     `SELECT id, name, scopes, created_at, last_used_at, revoked_at
-     FROM agent_connections WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC`, [owner(req)]
+     FROM agent_connections c WHERE user_id = $1 AND revoked_at IS NULL
+       AND (oauth_client_id IS NULL OR EXISTS (
+         SELECT 1 FROM agent_oauth_refresh r WHERE r.connection_id = c.id AND r.used_at IS NULL AND r.expires_at > NOW()))
+     ORDER BY created_at DESC`, [owner(req)]
   );
   res.set("Cache-Control", "no-store").json({
     connections: result.rows.map(row => ({ ...row, access: grantsForScopes(row.scopes) }))

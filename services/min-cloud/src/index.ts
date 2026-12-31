@@ -15,6 +15,7 @@ import podRouter from "./routes/pod.js";
 import adminRouter from "./routes/admin.js";
 import adminLocalRouter from "./routes/admin-local.js";
 import agentRouter from "./routes/agent.js";
+import mcpRouter from "./routes/mcp.js";
 import feedbackRouter from "./routes/feedback.js";
 import { ensureBootstrapAgent } from "./lib/agent.js";
 import { dripBuilds, sweepStale } from "./lib/feedback.js";
@@ -43,6 +44,7 @@ app.get("/health", async (_req, res) => {
   }
 });
 
+app.use(mcpRouter);
 app.use(agentRouter);
 app.use(feedbackRouter);
 app.use("/v1", platformRouter);

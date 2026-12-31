@@ -269,6 +269,16 @@ async function startPairing() {
   }
 }
 
+el("connectorUrl").textContent = `${location.origin}/mcp`;
+el("connectorCopy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(el("connectorUrl").textContent);
+    toast("Address copied");
+  } catch {
+    toast("Select the address and copy it.");
+  }
+});
+
 el("agentConnect").addEventListener("click", startPairing);
 el("pairRetry").addEventListener("click", startPairing);
 el("pairCopy").addEventListener("click", async () => {

@@ -69,9 +69,12 @@
           <div id="accountSummary" class="panel"></div>
           <section class="panel stack" aria-labelledby="agentTitle">
             <h2 id="agentTitle">Agent access</h2>
-            <p class="lede">Connect an agent with a code. You choose what it can use, and you never handle a token.</p>
+            <p class="lede">Let an assistant use your min apps. You choose what it can use, and you never handle a token.</p>
             <div id="agentList" class="stack"></div>
-            <button type="button" id="agentConnect">Connect an agent</button>
+            <p class="meta">Add this address to your assistant as a custom connector or MCP server, then sign in when asked.</p>
+            <code id="connectorUrl" class="pair-command">https://min-cloud-production.up.railway.app/mcp</code>
+            <button type="button" id="connectorCopy">Copy address</button>
+            <button type="button" id="agentConnect" class="secondary">Connect with a code instead</button>
             <div id="agentPairing" class="hidden stack pairing" aria-live="polite">
               <div id="pairCode" class="stack">
                 <p class="meta">Give your agent this code. It works once.</p>

@@ -1,5 +1,14 @@
 # Min Apps Agent Kit
 
+## Connect an assistant without a script
+
+Add `https://min-cloud-production.up.railway.app/mcp` to an assistant as a custom connector or remote MCP server. The assistant opens a Min Cloud page where the person signs in, chooses access per app and approves. The assistant then has the same actions, undo and audit log as the CLI, and the connection is listed and revoked under Agent Access.
+
+- **Sign-in** is OAuth 2.1 with PKCE. Assistants identify themselves with a client ID metadata document or dynamic client registration. Access tokens last an hour and refresh tokens rotate; a connection unused for 90 days ends.
+- **Access** follows the app's pairing screen: read and write for mov and pod, read only for the other four.
+- **Protocol:** `/mcp` serves both the 2026-07-28 MCP revision and the earlier `initialize` handshake. An existing `minagt_` token also works there as a bearer token.
+- Code: `services/min-cloud/src/routes/mcp.ts`, `src/lib/agent-mcp.ts`, `agent-oauth.ts`, `oauth-clients.ts`, and the page in `public/authorize.html`.
+
 ## Give an agent CLI access
 
 Nobody copies a token. The person gets a short code, the agent claims it, and the person approves.

@@ -854,8 +854,6 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
             // → 8pt art). Remapped radii flash a second contour and punch
             // holes in the dim plate.
             Self.stripPlatterShadow(from: card)
-            card.layoutIfNeeded()
-            CATransaction.flush()
 
             let frameInContainer = card.convert(card.bounds, to: container)
             guard let proxy = Self.makeDragProxy(
@@ -870,27 +868,28 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
             concealOriginalSheet()
         }
 
-        /// Single flat image (or fallback snapshot) clipped once — avoids nested
-        /// UIVisualEffect / hierarchical snapshot radii fighting each other.
+        /// The card as it is on screen now, copied by the render server.
+        ///
+        /// Never draw the card into a bitmap here. That redraws the whole
+        /// page on the main thread as the drag starts, and it can leave the
+        /// SwiftUI content out, so the sheet turns into an empty card.
+        ///
+        /// Returns nil when there is no picture to show. The live card then
+        /// moves instead of hiding behind an empty proxy.
         private static func makeDragProxy(
             from card: UIView,
             frameInContainer: CGRect,
             radius: CGFloat
         ) -> UIView? {
-            let proxy: UIView
-            if let image = flatSnapshotImage(of: card) {
-                let imageView = UIImageView(image: image)
-                imageView.contentMode = .scaleToFill
-                proxy = imageView
-            } else if let snapshot = card.resizableSnapshotView(
+            guard let proxy = card.resizableSnapshotView(
                 from: card.bounds,
-                afterScreenUpdates: true,
+                afterScreenUpdates: false,
                 withCapInsets: .zero
-            ) ?? card.snapshotView(afterScreenUpdates: true) {
-                proxy = snapshot
-            } else {
-                return nil
-            }
+            ) ?? card.snapshotView(afterScreenUpdates: false),
+                proxy.layer.contents != nil
+                    || !proxy.subviews.isEmpty
+                    || !(proxy.layer.sublayers ?? []).isEmpty
+            else { return nil }
 
             proxy.frame = frameInContainer
             proxy.isUserInteractionEnabled = false
@@ -900,26 +899,6 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
             proxy.layer.shadowRadius = 0
             proxy.layer.shadowPath = nil
             return proxy
-        }
-
-        private static func flatSnapshotImage(of view: UIView) -> UIImage? {
-            let size = view.bounds.size
-            guard size.width > 1, size.height > 1 else { return nil }
-            let format = UIGraphicsImageRendererFormat()
-            format.opaque = false
-            format.scale = view.traitCollection.displayScale
-            let renderer = UIGraphicsImageRenderer(size: size, format: format)
-            let image = renderer.image { _ in
-                let drawn = view.drawHierarchy(
-                    in: CGRect(origin: .zero, size: size),
-                    afterScreenUpdates: true
-                )
-                if !drawn, let ctx = UIGraphicsGetCurrentContext() {
-                    view.layer.render(in: ctx)
-                }
-            }
-            guard image.size.width > 1, image.size.height > 1 else { return nil }
-            return image
         }
 
         private static func applyFloatingCardCorners(to view: UIView, radius: CGFloat) {

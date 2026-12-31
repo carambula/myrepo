@@ -16,7 +16,7 @@ export const usage = `min-agent — scoped JSON actions for the min apps
   min-agent catalog [app]
   min-agent describe <action>
   min-agent <app> <action> [--field value ...]
-  min-agent read|write|call <action> [--json '{"field":"value"}' | --json -]
+  min-agent read|write|call <action> [--json '{"field":"value"}' | --json - | --json @FILE]
   min-agent history | audit | undo [--undo-id ID]
 
 Connect once with a code from any min app (Settings, Agent Access). The token is
@@ -338,10 +338,19 @@ async function status(env) {
 
 function inputFor(schema, args) {
   if (args[0] === '--json') {
-    if (args.length !== 2) fail('Pass only --json OBJECT or --json - for stdin.');
+    if (args.length !== 2) fail('Pass only --json OBJECT, --json - for stdin or --json @FILE.');
+    let text = args[1];
+    if (text === '-') text = readFileSync(0, 'utf8');
+    else if (text.startsWith('@')) {
+      try {
+        text = readFileSync(text.slice(1), 'utf8');
+      } catch (error) {
+        fail(`Couldn't read ${text.slice(1)} (${error.code || error.message}).`);
+      }
+    }
     let input;
     try {
-      input = JSON.parse(args[1] === '-' ? readFileSync(0, 'utf8') : args[1]);
+      input = JSON.parse(text);
     } catch {
       fail('Invalid JSON input.');
     }

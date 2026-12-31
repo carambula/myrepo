@@ -119,6 +119,66 @@ const rideFields = {
   notes: { type: 'string' },
 };
 
+const nullable = (type, extra = {}) => ({ type: [type, 'null'], ...extra });
+const listFields = {
+  description: nullable('string'),
+  isRanked: { type: 'boolean', description: 'Whether ranks mean something. Defaults to false.' },
+  seriesId: nullable('string', { description: 'Groups yearly or repeated lists, e.g. big-picture-underseen.' }),
+  editionLabel: nullable('string', { description: 'This list within its series, e.g. 2026.' }),
+  sourceUrl: nullable('string', { description: 'Where the list came from, an http or https link.' }),
+};
+const entryFilm = {
+  movieId: { type: 'string', description: 'Movie id from a read. Best when known.' },
+  tmdbId: { type: 'integer', minimum: 1 },
+  title: { type: 'string', description: 'With year, matched only when exactly one film fits.' },
+  year: nullable('integer'),
+};
+const entryDetails = {
+  rank: nullable('integer', { minimum: 1, description: 'Rank within its picker and category.' }),
+  position: { type: 'number', description: 'Display order. Defaults to the end.' },
+  picker: nullable('string', { description: 'Who picked it.' }),
+  category: nullable('string', { description: 'e.g. underseen.' }),
+  note: nullable('string'),
+  sourceTitle: nullable('string'),
+  sourceUrl: nullable('string'),
+};
+const listEntries = {
+  type: 'array', minItems: 1, maxItems: 2000,
+  description: 'Each needs movieId, tmdbId, or title with year. A film may repeat under another picker or category.',
+  items: { type: 'object', properties: { ...entryFilm, ...entryDetails }, additionalProperties: false },
+};
+const listId = { type: 'string', description: 'List id from list_movie_lists.' };
+
+/** Lists live in the Min Cloud account only, so a local gateway must not offer these. */
+const movieListTools = [
+  action('mov', 'read', 'list_movie_lists', 'List the custom movie lists in this account, with entry and unmatched counts.', {}),
+  action('mov', 'read', 'get_movie_list', 'Get one custom movie list with its entries in order.', {
+    id: listId, limit: { type: 'integer', minimum: 1, maximum: 500, default: 200 },
+  }, ['id']),
+  action('mov', 'write', 'create_movie_list',
+    'Create a private movie list, with its entries, in one step. Films that cannot be identified are kept and returned in unmatched. Reversible via undo.', {
+      title: { type: 'string' }, ...listFields, entries: listEntries,
+      idempotencyKey: { type: 'string', description: 'Send the same key when retrying, so a retry cannot make a second list.' },
+    }, ['title']),
+  action('mov', 'write', 'add_movie_list_entries', 'Add films to a list. Ones already there are skipped and returned in duplicates. Reversible via undo.',
+    { id: listId, entries: listEntries }, ['id', 'entries']),
+  action('mov', 'write', 'update_movie_list',
+    'Edit a list, and edit, remove or reorder its entries, as one change. Give an unmatched entry a movieId or tmdbId to identify it. Reversible via undo.', {
+      id: listId, title: { type: 'string' }, ...listFields,
+      entries: {
+        type: 'array', minItems: 1, maxItems: 2000, description: 'Entries to change, by entry id, with only the changed fields.',
+        items: {
+          type: 'object', properties: { id: { type: 'string' }, ...entryFilm, ...entryDetails },
+          required: ['id'], additionalProperties: false,
+        },
+      },
+      removeEntryIds: { type: 'array', minItems: 1, maxItems: 2000, items: { type: 'string' } },
+      entryOrder: { type: 'array', minItems: 1, maxItems: 2000, items: { type: 'string' }, description: 'Entry ids in display order. Any left out follow in their current order.' },
+    }, ['id']),
+  action('mov', 'write', 'delete_movie_list', 'Delete a list. Requires confirm=true. Reversible via undo.',
+    { id: listId, confirm: { type: 'boolean' } }, ['id', 'confirm']),
+].map(tool => ({ ...tool, cloudOnly: true }));
+
 function action(app, kind, name, description, properties, required = []) {
   return {
     app, name, kind, description, scopes: [`${app}.${kind}`],
@@ -201,6 +261,7 @@ export const TOOLS = [
   },
 
   // mov min
+  ...movieListTools,
   {
     name: 'list_movies',
     app: 'mov',
@@ -717,36 +778,47 @@ for (const tool of TOOLS) {
   if (fields.limit && tool.app) fields.offset = { type: 'integer', minimum: 0, default: 0 };
 }
 
-/** Validate the flat JSON Schema vocabulary used by the action catalog. */
+function validateObject({ properties, required = [] }, input, path, fail) {
+  for (const key of required) {
+    if (!Object.hasOwn(input, key)) fail(`Missing ${path}${key}.`);
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (!Object.hasOwn(properties, key)) fail(`Unknown field: ${path}${key}.`);
+    validateValue(properties[key], value, path + key, fail);
+  }
+}
+
+function validateValue(field, value, path, fail) {
+  const types = [field.type].flat();
+  if (value === null && types.includes('null')) return;
+  const valid = types.some(type => {
+    if (type === 'integer') return Number.isSafeInteger(value);
+    if (type === 'number') return Number.isFinite(value);
+    if (type === 'array') return Array.isArray(value);
+    if (type === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value);
+    return typeof value === type;
+  });
+  if (!valid || (typeof value === 'string' && path !== 'notes' && !value.trim())
+      || (field.enum && !field.enum.includes(value))
+      || (field.minimum != null && value < field.minimum)
+      || (field.maximum != null && value > field.maximum)
+      || (field.exclusiveMinimum != null && value <= field.exclusiveMinimum)
+      || (field.minItems != null && value.length < field.minItems)
+      || (field.maxItems != null && value.length > field.maxItems)) {
+    fail(`Invalid ${path}. Expected ${types.join(' or ')} within the documented limits.`);
+  }
+  if (field.items) value.forEach((item, index) => validateValue(field.items, item, `${path}[${index}]`, fail));
+  else if (field.properties) validateObject(field, value, `${path}.`, fail);
+}
+
+/** Validate the JSON Schema vocabulary used by the action catalog. */
 export function validateInput(tool, input) {
   const fail = message => { throw new AgentError('invalid_input', message); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Expected an object.');
-  const { properties, required = [] } = tool.inputSchema;
   if (tool.inputSchema.anyOf && !selectors[tool.name].some(key => Object.hasOwn(input, key))) {
     fail(`Provide ${selectors[tool.name].join(' or ')}.`);
   }
-  for (const key of required) {
-    if (!Object.hasOwn(input, key)) fail(`Missing ${key}.`);
-  }
-  for (const [key, value] of Object.entries(input)) {
-    if (!Object.hasOwn(properties, key)) fail(`Unknown field: ${key}.`);
-    const field = properties[key];
-    const types = [field.type].flat();
-    if (value === null && types.includes('null')) continue;
-    const valid = types.some(type => {
-      if (type === 'integer') return Number.isSafeInteger(value);
-      if (type === 'number') return Number.isFinite(value);
-      if (type === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value);
-      return typeof value === type;
-    });
-    if (!valid || (typeof value === 'string' && key !== 'notes' && !value.trim())
-        || (field.enum && !field.enum.includes(value))
-        || (field.minimum != null && value < field.minimum)
-        || (field.maximum != null && value > field.maximum)
-        || (field.exclusiveMinimum != null && value <= field.exclusiveMinimum)) {
-      fail(`Invalid ${key}. Expected ${types.join(' or ')} within the documented limits.`);
-    }
-  }
+  validateObject(tool.inputSchema, input, '', fail);
   if (Object.keys(input).length < tool.inputSchema.minProperties) fail('Supply a change.');
   if (input.date && !Number.isFinite(Date.parse(input.date))) fail('Invalid date.');
   if (tool.name.startsWith('delete_') && input.confirm !== true) {

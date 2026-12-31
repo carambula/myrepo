@@ -116,7 +116,7 @@ const PERSON_STOP = new Set([
 
 export const normalizeEpisodeTitle = (title: string) => title.trim().toLowerCase();
 
-const foldTitle = (value: string) =>
+export const foldTitle = (value: string) =>
   String(value || "")
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")

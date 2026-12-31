@@ -23,6 +23,8 @@ node services/min-cloud/public/min-agent.mjs mov list-movies --query Heat
 - Read back the result and keep the `undoId` for `undo --undo-id ID`. On a timeout check `audit`, `history` and current state before retrying a write.
 - `mov` and `pod` use Min Cloud library records. Listening history tracks agent-recorded listens. `vid`, `cyc`, `spin` and `fit` are copies the app sends from the device when it is opened. Each read carries `snapshot.refreshedAt`, and `status` lists it per app; say how old the copy is when that matters. `refreshedAt: null` means no copy has arrived: relay the `note`, ask the human to open that app while signed in to Min Cloud, and never report the library as empty. Clearly say when a change affects only the copy. A timer started in the copy is not running on the phone.
 
+- Custom movie lists live in the account and are private. Make one with `mov create-movie-list --json @list.json`, entries included, and an `idempotencyKey` so a retry cannot make a second list. Give `tmdbId` or `title` with `year`. Report anything returned in `unmatched` or `duplicates`; never pick a candidate for the user without a reason to.
+
 ## HTTP fallback
 
 Base URL (reachable from a VM):

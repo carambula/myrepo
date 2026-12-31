@@ -182,6 +182,6 @@ export async function findClient(id: unknown): Promise<OAuthClient> {
   if (typeof id !== "string" || !id) throw new OAuthError("invalid_request", "client_id is missing.");
   if (isDocumentClient(id)) return documentClient(id);
   const { rows } = await query("SELECT * FROM agent_oauth_clients WHERE id = $1", [id]);
-  if (!rows[0]) throw new OAuthError("invalid_client", "Unknown client. Remove the connector and add it again.", 401);
+  if (!rows[0]) throw new OAuthError("invalid_client", "Min Cloud no longer recognizes this connector. Remove it from your assistant and add it again.", 401);
   return { id, name: rows[0].name, redirectUris: rows[0].redirect_uris, secretHash: rows[0].secret_hash };
 }

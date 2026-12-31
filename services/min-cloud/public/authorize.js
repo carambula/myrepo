@@ -144,6 +144,6 @@ function render() {
     render();
     await resume();
   } catch (error) {
-    heading("Can't connect", `${error.message} Start again from your assistant.`);
+    heading("Can't connect", error.message);
   }
 })();

@@ -48,10 +48,12 @@ const revokedFailure = (row: { name: string; revoked_at: Date; revoked_reason: s
  */
 async function findConnection(tokenHash: string) {
   const read = async () => (await query(
-    `SELECT id, user_id, name, scopes, created_at, last_used_at, revoked_at, revoked_reason
+    `SELECT id, user_id, name, scopes, created_at, last_used_at, revoked_at, revoked_reason, expires_at
      FROM agent_connections WHERE token_hash = $1`, [tokenHash]
   )).rows[0];
   const row = await read();
+  // An expired OAuth token reads as unknown, which tells the assistant to refresh it.
+  if (row && !row.revoked_at && row.expires_at && row.expires_at <= new Date()) return { failure: failure("token_unknown") };
   if (row) return { row };
   const { approved, pending, failure: reason } = await tokenState(tokenHash);
   const committed = approved ? await read() : undefined;
@@ -74,6 +76,9 @@ async function loadConnection(token: string | null): Promise<Connection> {
 
 const touch = (id: string) =>
   query("UPDATE agent_connections SET last_used_at = NOW() WHERE id = $1 AND revoked_at IS NULL", [id]);
+
+/** The scopes of a working token, without counting as use. */
+export const scopesForToken = async (token: string) => (await loadConnection(token)).scopes;
 
 export async function listToolsForToken(token: string | null) {
   const connection = await loadConnection(token);

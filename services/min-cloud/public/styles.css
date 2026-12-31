@@ -392,3 +392,13 @@ th, td {
     grid-template-columns: 1fr;
   }
 }
+
+.authorize { max-width: 32rem; margin: 0 auto; overflow-wrap: anywhere; }
+.authorize p { margin: 0; }
+.authorize .row { flex-wrap: wrap; }
+.authorize .pair-grant small { display: block; color: var(--muted); font-size: 13px; }
+.authorize button:disabled { opacity: 0.6; cursor: default; }
+.authorize-error { color: #b3261e; font-size: 14px; }
+@media (prefers-color-scheme: dark) { .authorize-error { color: #f2a199; } }
+button.link-button { background: none; color: var(--muted); padding: 0; font-size: 13px; text-decoration: underline; }
+.pairing-help h2 { margin: 0; font-size: 18px; }

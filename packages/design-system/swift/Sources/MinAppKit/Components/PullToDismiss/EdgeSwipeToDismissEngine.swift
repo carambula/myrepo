@@ -930,17 +930,16 @@ struct EdgeSwipeToDismissHost: UIViewRepresentable {
             return 0
         }
 
-        /// Only the platter and its immediate shadow siblings — never walk the
-        /// scroll content, which gets expensive after a long list.
+        /// The platter's own layer shadow only. `rememberChrome` has recorded
+        /// it, so the end of the drag puts it back.
+        ///
+        /// Do not hide the platter's subviews here. Nothing records them at
+        /// this point, so whatever is hidden stays hidden once the sheet
+        /// returns. `concealView` hides them for the drag and restores them.
         private static func stripPlatterShadow(from card: UIView) {
             card.layer.shadowOpacity = 0
             card.layer.shadowRadius = 0
             card.layer.shadowPath = nil
-            for sub in card.subviews where NSStringFromClass(type(of: sub)).lowercased().contains("shadow") {
-                sub.isHidden = true
-                sub.alpha = 0
-                sub.layer.shadowOpacity = 0
-            }
         }
 
         private func startFollowDisplayLink() {

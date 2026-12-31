@@ -79,6 +79,35 @@ jobs:
       - name: Select Xcode 26
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
 
+      - name: Select iPhone simulator
+        id: sim
+        run: |
+          DESTINATION="$(python3 .github/scripts/iphone_simulator.py)"
+          echo "Using destination: $DESTINATION"
+          echo "destination=$DESTINATION" >> "$GITHUB_OUTPUT"
+
+      # The store is on device, so only this shows that lists survive catalog sync, merges and upgrades.
+      # Signed to run locally: the tests run inside the app, and CloudKit stops an app that has no
+      # iCloud entitlement.
+      - name: Test mov min
+        run: |
+          set -o pipefail
+          env PATH="/usr/bin:/bin:/usr/sbin:/sbin" xcodebuild test \
+            -project apps/WatchedIt/WatchedIt.xcodeproj \
+            -scheme WatchedIt \
+            -only-testing:WatchedItTests \
+            -resultBundlePath "$RUNNER_TEMP/mov-min.xcresult" \
+            -destination '${{ steps.sim.outputs.destination }}' \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM= \
+            | xcbeautify --renderer github-actions || exit 1
+
+      # xcbeautify names a failed test but not what it expected.
+      - name: Show mov min failures
+        if: failure()
+        run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/mov-min.xcresult" || true
+
       # One runner for all five: macOS runners are the scarce part, not the minutes.
       - name: Build every iOS app that links MinAppKit
         run: bash .github/scripts/build_apps.sh

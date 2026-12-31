@@ -24,7 +24,16 @@ struct MovieSearchFilters: Equatable {
     var selectedPersonName: String? = nil
     var selectedReleaseYear: Int? = nil
     var selectedPeriod: Int? = nil
-    var selectedListIdentifier: String? = nil
+    var selectedListIdentifier: String? = nil {
+        didSet {
+            guard selectedListIdentifier != oldValue else { return }
+            selectedPicker = nil
+            selectedCategory = nil
+        }
+    }
+    /// Who picked the film and under what heading, within the selected user list.
+    var selectedPicker: String? = nil
+    var selectedCategory: String? = nil
     var selectedStreamingService: String? = nil
     var theatricalFilter: TheatricalFilter? = nil
     var physicalMediaFilter: PhysicalMediaFilter? = nil
@@ -90,9 +99,12 @@ enum MovieSearchEngine {
         filters: MovieSearchFilters,
         movieSearchIndex: [String: String],
         sourceCache: [String: Set<String>],
-        restrictedMovieIDs: Set<String>?
+        restrictedMovieIDs: Set<String>?,
+        userListPlacements: [String: [String: [MovListPlacement]]] = [:]
     ) -> [Movie] {
         var filtered = movies
+        // Where each film sits in the selected user list. Nil for a catalog list or none.
+        var positions: [String: Double]?
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedQuery = trimmedQuery.lowercased()
         let queryTerms = normalizedQuery.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -166,6 +178,14 @@ enum MovieSearchEngine {
             filtered = filtered.filter { movie in
                 sourceCache[movie.id]?.contains(selectedListIdentifier) == true
             }
+            if let placements = userListPlacements[selectedListIdentifier] {
+                let matching = placements.compactMapValues { films in
+                    films.filter { $0.matches(picker: filters.selectedPicker, category: filters.selectedCategory) }
+                        .map(\.position).min()
+                }
+                filtered = filtered.filter { matching[$0.id] != nil }
+                positions = matching
+            }
         }
 
         if let theatricalFilter = filters.theatricalFilter {
@@ -227,7 +247,11 @@ enum MovieSearchEngine {
                 return $0.title < $1.title
             }
         case .ranking:
-            filtered.sort { $0.title < $1.title }
+            filtered.sort {
+                let first = positions?[$0.id] ?? .infinity
+                let second = positions?[$1.id] ?? .infinity
+                return first == second ? $0.title < $1.title : first < second
+            }
         }
 
         return filtered

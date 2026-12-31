@@ -256,6 +256,8 @@ public class LocalDatabaseManager: ObservableObject {
         // Yield immediately to let UI render first
         await Task.yield()
         
+        // Lists can wait for the next launch; a problem with them must not keep the catalog from loading.
+        try? tidyUserLists()
         let descriptor = FetchDescriptor<MovieData>()
         
         do {
@@ -2459,6 +2461,8 @@ public class LocalDatabaseManager: ObservableObject {
             }
         }
         
+        moveListEntries(from: source, to: target, modelContext: modelContext)
+        
         // Use most recent lastUpdated for the movie itself
         if source.lastUpdated > target.lastUpdated {
             target.lastUpdated = source.lastUpdated
@@ -2673,7 +2677,8 @@ public class LocalDatabaseManager: ObservableObject {
                     movieByTitleYear[key] = movie
                 }
             }
-            if let titleKey = normalizedTitleKey(title: movie.title) {
+            // A film from a list may share its title with an older one, and it is not the same film.
+            if !movie.isListOnly, let titleKey = normalizedTitleKey(title: movie.title) {
                 moviesByTitleKey[titleKey, default: []].append(movie)
             }
         }
@@ -2685,7 +2690,7 @@ public class LocalDatabaseManager: ObservableObject {
         var localMovieLocalListIds: [String: Set<String>] = [:]
         for content in currentContents {
             if let movieId = content.movie?.id, let sourceId = content.source?.identifier {
-                contentByKey["\(movieId)|\(sourceId)"] = content
+                contentByKey[content.associationKey(movieId: movieId, sourceId: sourceId)] = content
                 contentsByMovieId[movieId, default: []].append(content)
                 if let source = sourceById[sourceId], source.isLocalList {
                     localMovieLocalListIds[movieId, default: []].insert(sourceId)
@@ -2750,6 +2755,7 @@ public class LocalDatabaseManager: ObservableObject {
         }
 
         // Upsert movies (preserve user data)
+        let fuzzyCandidates = currentMovies.filter { !$0.isListOnly }
         var matchedLocalMovieIds = Set<String>()
         var localToBootstrapMatch: [String: String] = [:]
         var bootstrapToCurrentMovie: [String: MovieData] = [:]
@@ -2785,7 +2791,7 @@ public class LocalDatabaseManager: ObservableObject {
                     title: bootstrapMovie.title,
                     year: bootstrapMovie.year,
                     sourceIds: sourceIds,
-                    candidates: currentMovies,
+                    candidates: fuzzyCandidates,
                     candidateSourceIds: localMovieSourceIds
                 ) {
                     addTargets([fuzzyMatch])
@@ -2812,6 +2818,7 @@ public class LocalDatabaseManager: ObservableObject {
                 }
                 for target in targets {
                     mergeCatalogFields(target: target, source: bootstrapMovie)
+                    target.isListOnly = false
                     matchedLocalMovieIds.insert(target.id)
                     if let existing = localToBootstrapMatch[target.id], existing != bootstrapMovie.id {
                         print("⚠️ [BOOTSTRAP] Conflicting match for \(target.id): \(existing) vs \(bootstrapMovie.id)")
@@ -2961,6 +2968,9 @@ public class LocalDatabaseManager: ObservableObject {
             let localSourceIds = localMovieSourceIds[localMovie.id]
             let localListIds = localMovieLocalListIds[localMovie.id]
             let hasUserData = movieHasUserData(localMovie, localListIds: localListIds)
+
+            // The bundle has no film with this TMDB id. The title match below would swap in a different one.
+            if hasUserData, localMovie.isListOnly { continue }
 
             if hasUserData {
                 if let bootstrapMatch = bestBootstrapMatchForUnmatchedLocal(
@@ -3186,7 +3196,7 @@ public class LocalDatabaseManager: ObservableObject {
             guard let sourceId = content.source?.identifier,
                   let dataSource = sourceById[sourceId],
                   dataSource.isLocalList else { continue }
-            let key = "\(target.id)|\(sourceId)"
+            let key = content.associationKey(movieId: target.id, sourceId: sourceId)
             if contentByKey[key] != nil {
                 modelContext.delete(content)
             } else {

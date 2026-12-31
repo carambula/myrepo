@@ -53,6 +53,12 @@ private struct CollectionsHomeContentView: View {
     @AppStorage("perf_logging_enabled") private var perfLoggingEnabled = false
 
     @State private var showAccountSheet = false
+    @State private var showNewList = false
+    @State private var openUserList: OpenUserList? = nil
+
+    private struct OpenUserList: Identifiable {
+        let id: String
+    }
     @State private var selectedMovie: Movie? = nil
     @State private var pendingPersonSearchQuery: String? = nil
     @State private var pendingDetailSearchContext: SearchPresentationContext? = nil
@@ -109,8 +115,11 @@ private struct CollectionsHomeContentView: View {
 
                             LazyVStack(alignment: .leading, spacing: DesignSystem.Spacing.xl) {
                                 ForEach(viewModel.sections) { section in
+                                    if let group = section.group, firstSectionIDByGroup[group] == section.id {
+                                        groupHeader(group)
+                                    }
                                     CollectionSectionRow(
-                                        section: section,
+                                        row: section,
                                         posterWidth: posterWidth,
                                         posterHeight: posterHeight,
                                         leadingPadding: inspirationLeadingPadding,
@@ -124,8 +133,12 @@ private struct CollectionsHomeContentView: View {
                                         onTapMovie: { selectedMovie = $0 },
                                         onOpenSectionSearch: { tappedSection in
                                             presentScopedSearch(title: tappedSection.title, section: tappedSection)
-                                        }
+                                        },
+                                        onEditList: { openUserList = OpenUserList(id: $0) }
                                     )
+                                }
+                                if firstSectionIDByGroup[.mine] == nil {
+                                    groupHeader(.mine)
                                 }
                             }
                             .padding(.bottom, DesignSystem.Spacing.lg)
@@ -175,6 +188,8 @@ private struct CollectionsHomeContentView: View {
                 AccountSheetView()
                     .presentationDragIndicator(.visible)
             }
+            .sheet(isPresented: $showNewList) { NewUserListView() }
+            .sheet(item: $openUserList) { UserListView(identifier: $0.id) }
             .sheetHeroContainer()
             .modifier(MovieDetailPresentationModifier(
                 selectedMovie: $selectedMovie,
@@ -293,6 +308,28 @@ private struct CollectionsHomeContentView: View {
         }
     }
 
+    private var firstSectionIDByGroup: [CollectionSection.Group: String] {
+        Dictionary(viewModel.sections.compactMap { section in
+            section.group.map { ($0, section.id) }
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func groupHeader(_ group: CollectionSection.Group) -> some View {
+        HStack {
+            Text(group.rawValue)
+                .labelMedium()
+                .foregroundColor(DesignSystem.Color.textSecondary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            if group == .mine {
+                Button("New List") { showNewList = true }
+                    .labelMedium()
+                    .foregroundColor(DesignSystem.Color.accent)
+            }
+        }
+        .padding(.horizontal, inspirationLeadingPadding)
+    }
+
     private var loadingCollectionsView: some View {
         HStack(spacing: DesignSystem.Spacing.sm) {
             ProgressView()
@@ -309,6 +346,7 @@ private struct CollectionsHomeContentView: View {
         if let context = localDB.modelContext {
             _ = await MinCloudCatalogSync.shared.syncIfAvailable(modelContext: context, force: true)
         }
+        await MinCloudListSync.shared.syncNow()
         _ = await localDB.forcePodcastEpisodeIntake(reason: "collections-home-pull-to-refresh")
         rebuildSnapshot()
     }
@@ -616,6 +654,7 @@ private struct CollectionsHomeContentView: View {
             dataSources: allDataSources,
             preferredListIdentifiers: preferredListIdentifiers,
             preferredStreamingServices: preferredStreamingServices,
+            contentVersion: localDB.movieStatusVersion,
             modelContext: modelContext
         )
     }
@@ -756,7 +795,7 @@ private struct CollectionsHomeContentView: View {
         case .list(let identifier, let isRankedList):
             var filters = MovieSearchFilters()
             filters.selectedListIdentifier = identifier
-            if ClosetPicksSource.resolvesAsRankedList(isRankedList, identifier: identifier) {
+            if section.group == .mine || ClosetPicksSource.resolvesAsRankedList(isRankedList, identifier: identifier) {
                 filters.sortOption = .ranking
             }
             presentGlobalSearch(initialFilters: filters)
@@ -795,7 +834,7 @@ private struct CollectionsHomeContentView: View {
     private func applyListFilterFromToolbar(_ list: DataSource?) {
         var filters = MovieSearchFilters()
         filters.selectedListIdentifier = list?.identifier
-        if list?.sortsAsRankedList == true { filters.sortOption = .ranking }
+        if list?.opensInListOrder == true { filters.sortOption = .ranking }
         presentGlobalSearch(initialFilters: filters)
     }
 
@@ -939,7 +978,7 @@ private struct CollectionsHomeContentView: View {
 }
 
 private struct CollectionSectionRow: View {
-    let section: CollectionSection
+    let row: CollectionSection
     let posterWidth: CGFloat
     let posterHeight: CGFloat
     let leadingPadding: CGFloat
@@ -948,6 +987,18 @@ private struct CollectionSectionRow: View {
     let artworkURLForSourceID: (String) -> URL?
     let onTapMovie: (Movie) -> Void
     let onOpenSectionSearch: (CollectionSection) -> Void
+    let onEditList: (String) -> Void
+    @State private var chosenEdition: String? = nil
+
+    /// The row, or the chosen edition of its series.
+    private var section: CollectionSection {
+        guard let edition = row.editions.first(where: { $0.id == chosenEdition }) else { return row }
+        return CollectionSection(
+            id: row.id, title: edition.title, subtitle: edition.subtitle, sourceIdentifier: edition.sourceIdentifier,
+            isRankedList: edition.isRankedList, movies: edition.movies, headerSearchMovieIDs: nil,
+            group: row.group, editions: row.editions
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
@@ -969,6 +1020,8 @@ private struct CollectionSectionRow: View {
             }
             .frame(height: 28)
 
+            if section.group == .mine { userListLine }
+
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: posterSpacing) {
                     ForEach(section.movies, id: \.id) { movie in
@@ -989,6 +1042,31 @@ private struct CollectionSectionRow: View {
         }
         .padding(.vertical, DesignSystem.Spacing.sm)
         .padding(.bottom, DesignSystem.Spacing.sm)
+    }
+
+    private var userListLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.lg) {
+            ForEach(section.editions) { edition in
+                let isChosen = edition.sourceIdentifier == section.sourceIdentifier
+                Button(edition.label) { chosenEdition = edition.id }
+                    .foregroundColor(isChosen ? DesignSystem.Color.accent : DesignSystem.Color.textSecondary)
+                    .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+            if let line = section.subtitle ?? (section.movies.isEmpty ? "No films yet" : nil) {
+                Text(line)
+                    .foregroundColor(DesignSystem.Color.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if let identifier = section.sourceIdentifier {
+                Button("Edit") { onEditList(identifier) }
+                    .foregroundColor(DesignSystem.Color.accent)
+                    .accessibilityLabel("Edit \(section.title)")
+            }
+        }
+        .buttonStyle(.plain)
+        .labelMedium()
+        .padding(.horizontal, leadingPadding)
     }
 }
 

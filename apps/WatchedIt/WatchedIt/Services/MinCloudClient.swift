@@ -443,6 +443,48 @@ actor MinCloudClient {
         guard receipt.ok, receipt.count == items.count else { throw MinCloudError.decoding }
     }
 
+    func fetchMovieLists(sessionToken: String) async throws -> [MinCloudMovList] {
+        struct Reply: Decodable { let lists: [MinCloudMovList] }
+        let data = try await request(
+            path: "/v1/me/lists", method: "GET", authorized: true, expectedToken: sessionToken,
+            query: [URLQueryItem(name: "app", value: "mov")]
+        )
+        return try JSONDecoder().decode(Reply.self, from: data).lists
+    }
+
+    func fetchMovieList(_ id: String, sessionToken: String) async throws -> MinCloudMovListDetail {
+        let data = try await request(
+            path: "/v1/me/lists/\(id)", method: "GET", authorized: true, expectedToken: sessionToken
+        )
+        return try JSONDecoder().decode(MinCloudMovListDetail.self, from: data)
+    }
+
+    /// Min Cloud accepts the same edit twice, so one whose reply was lost can simply be sent again.
+    func send(_ edit: MovListEdit, sessionToken: String) async throws {
+        let list = "/v1/me/lists/\(edit.listID)"
+        let encoder = JSONEncoder()
+        let path: String
+        let method: String
+        var body: Data?
+        switch edit.change {
+        case .create(let draft):
+            (path, method, body) = ("/v1/me/lists", "POST", try encoder.encode(draft))
+        case .update(let patch):
+            (path, method, body) = (list, "PATCH", try encoder.encode(patch))
+        case .delete:
+            (path, method) = (list, "DELETE")
+        case .add(let entries):
+            (path, method, body) = ("\(list)/entries", "POST", try encoder.encode(["entries": entries]))
+        case .remove(let entryID):
+            (path, method) = ("\(list)/entries/\(entryID)", "DELETE")
+        case .reorder(let entryIDs):
+            (path, method, body) = ("\(list)/entries/order", "PUT", try encoder.encode(["entryIds": entryIDs]))
+        }
+        _ = try await request(
+            path: path, method: method, authorized: true, expectedToken: sessionToken, encodedBody: body
+        )
+    }
+
     private func postSession(path: String, body: [String: Any]) async throws -> MinCloudSessionResponse {
         let data = try await request(path: path, method: "POST", authorized: false, body: body)
         let decoded = try JSONDecoder().decode(MinCloudSessionResponse.self, from: data)

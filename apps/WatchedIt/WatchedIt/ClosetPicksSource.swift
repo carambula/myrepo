@@ -385,6 +385,11 @@ extension DataSource {
     var sortsAsRankedList: Bool {
         ClosetPicksSource.resolvesAsRankedList(isRankedList, identifier: identifier)
     }
+
+    /// A user list opens in the order the person gave it, ranked or not.
+    var opensInListOrder: Bool {
+        isLocalList || sortsAsRankedList
+    }
 }
 
 enum SourceBadgeOrdering {

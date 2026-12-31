@@ -22,6 +22,8 @@ struct SearchFilterMenus: View {
     let availablePhysicalMediaFilters: [PhysicalMediaFilter]
     let preferredStreamingServices: [String]
     let preferredDataSources: [DataSource]
+    let availablePickers: [String]
+    let availableCategories: [String]
     let controlSize: CGFloat
     let presentation: Presentation
     @AppStorage(MainListToolbarStyle.storageKey) private var mainListToolbarStyleRaw: String = MainListToolbarStyle.system.rawValue
@@ -36,6 +38,8 @@ struct SearchFilterMenus: View {
         availablePhysicalMediaFilters: [PhysicalMediaFilter] = [],
         preferredStreamingServices: [String],
         preferredDataSources: [DataSource],
+        availablePickers: [String] = [],
+        availableCategories: [String] = [],
         controlSize: CGFloat = 48,
         presentation: Presentation = .overflowButton
     ) {
@@ -48,6 +52,8 @@ struct SearchFilterMenus: View {
         self.availablePhysicalMediaFilters = availablePhysicalMediaFilters
         self.preferredStreamingServices = preferredStreamingServices
         self.preferredDataSources = preferredDataSources
+        self.availablePickers = availablePickers
+        self.availableCategories = availableCategories
         self.controlSize = controlSize
         self.presentation = presentation
     }
@@ -81,6 +87,13 @@ struct SearchFilterMenus: View {
                 listMenuContent
             } label: {
                 Label("Lists", systemImage: DesignSystem.Icon.listRectangle)
+            }
+        }
+        if hasPicks {
+            Menu {
+                picksMenuContent
+            } label: {
+                Label("Picks", systemImage: "person.2")
             }
         }
         Menu {
@@ -125,6 +138,15 @@ struct SearchFilterMenus: View {
                 .accessibilityLabel("Lists")
             }
 
+            if hasPicks {
+                Menu {
+                    picksMenuContent
+                } label: {
+                    lifestyleIcon("person.2", isActive: filters.selectedPicker != nil || filters.selectedCategory != nil)
+                }
+                .accessibilityLabel("Picks")
+            }
+
             Menu {
                 watchLocationMenuContent
             } label: {
@@ -157,6 +179,48 @@ struct SearchFilterMenus: View {
         }
     }
 
+    private var hasPicks: Bool {
+        availablePickers.count > 1 || availableCategories.count > 1
+    }
+
+    @ViewBuilder
+    private var picksMenuContent: some View {
+        Button("All Picks") {
+            updateFilters {
+                $0.selectedPicker = nil
+                $0.selectedCategory = nil
+            }
+        }
+        if availablePickers.count > 1 {
+            Section("Picked by") {
+                ForEach(availablePickers, id: \.self) { picker in
+                    choice(picker, isSelected: filters.selectedPicker == picker) { $0.selectedPicker = picker }
+                }
+            }
+        }
+        if availableCategories.count > 1 {
+            Section("Category") {
+                ForEach(availableCategories, id: \.self) { category in
+                    choice(category, isSelected: filters.selectedCategory == category) { $0.selectedCategory = category }
+                }
+            }
+        }
+    }
+
+    private func choice(
+        _ title: String, isSelected: Bool, select: @escaping (inout MovieSearchFilters) -> Void
+    ) -> some View {
+        Button {
+            updateFilters(select)
+        } label: {
+            if isSelected {
+                Label(title, systemImage: DesignSystem.Icon.checkmark)
+            } else {
+                Text(title)
+            }
+        }
+    }
+
     private func lifestyleIcon(_ systemName: String, isActive: Bool) -> some View {
         DesignSystemIcon(
             systemName,
@@ -176,6 +240,8 @@ struct SearchFilterMenus: View {
             || filters.hasWatchLocationFilter
             || filters.selectedPeriod != nil
             || (allowsListFilter && filters.selectedListIdentifier != nil)
+            || filters.selectedPicker != nil
+            || filters.selectedCategory != nil
     }
 
     private var filterIconColor: Color {
@@ -272,7 +338,7 @@ struct SearchFilterMenus: View {
                 Button {
                     updateFilters {
                         $0.selectedListIdentifier = source.identifier
-                        if source.sortsAsRankedList {
+                        if source.opensInListOrder {
                             $0.sortOption = .ranking
                         }
                     }

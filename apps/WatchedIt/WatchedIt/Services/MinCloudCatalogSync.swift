@@ -19,7 +19,9 @@ final class MinCloudCatalogSync {
             return "Min Cloud unavailable. Using the local catalog."
         }
         do {
-            let localCount = ((try? modelContext.fetchCount(FetchDescriptor<MovieData>())) ?? LocalDatabaseManager.shared.movies.count)
+            // Films that came with a list would hide that the same number of catalog titles is missing.
+            let catalogMovies = FetchDescriptor<MovieData>(predicate: #Predicate { !$0.isListOnly })
+            let localCount = ((try? modelContext.fetchCount(catalogMovies)) ?? LocalDatabaseManager.shared.movies.count)
             let meta = try? await MinCloudClient.shared.fetchCatalogMeta()
             let hasSyncedBefore = MinCloudSettings.lastCatalogSyncedAt != nil
             let remoteCount = meta?.movieCount
@@ -143,6 +145,7 @@ final class MinCloudCatalogSync {
             }
 
             if let movie {
+                movie.isListOnly = false
                 if movie.id == remote.id, !remote.title.isEmpty {
                     movie.title = remote.title
                 }
@@ -252,7 +255,7 @@ final class MinCloudCatalogSync {
         for movie in existing {
             let poster = movie.posterPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let dataPoor = movie.tmdbId == nil || poster.isEmpty
-            guard dataPoor, !movieHasUserFlags(movie) else { continue }
+            guard dataPoor, !movieHasUserFlags(movie), !movie.isInUserList else { continue }
             modelContext.delete(movie)
         }
     }

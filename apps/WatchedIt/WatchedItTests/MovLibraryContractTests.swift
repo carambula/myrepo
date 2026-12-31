@@ -64,7 +64,7 @@ struct MovLibraryContractTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = MovLibraryJournal(defaults: defaults, scope: "account")
-        let container = try ModelContainer(for: MovieData.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let container = try ModelContainer(for: MovieData.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
         let context = container.mainContext
         let db = LocalDatabaseManager(modelContext: context)
         let movie = MovieData(id: "tmdb-1", title: "First")

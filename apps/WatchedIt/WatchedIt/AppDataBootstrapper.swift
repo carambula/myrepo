@@ -44,6 +44,20 @@ public enum AppDataBootstrapper {
         return fallbackDirectory.appendingPathComponent("default.store")
     }
 
+    /// What an existing store holds. Opened for writing because a store from an earlier version has
+    /// to be migrated before it can be read, and the caller replaces a store it cannot read.
+    static func storeContents(at url: URL, schema: Schema) throws -> (movies: Int, userRecords: Int) {
+        let configuration = ModelConfiguration(schema: schema, url: url, allowsSave: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [configuration])
+        return try withExtendedLifetime(container) {
+            let context = ModelContext(container)
+            return (
+                try context.fetchCount(FetchDescriptor<MovieData>()),
+                try context.fetchCount(FetchDescriptor<UserMovieData>())
+            )
+        }
+    }
+
     public static func makeSharedModelContainer() -> ModelContainer {
         // This function must not throw - all errors are handled internally
         func bootstrapDebugLog(_ message: @autoclosure () -> String) {
@@ -295,21 +309,11 @@ public enum AppDataBootstrapper {
                 do {
                     // Use the full schema to avoid schema mismatch errors that can
                     // incorrectly mark a valid store as "corrupted" and trigger replacement.
-                    let tempConfig = ModelConfiguration(
-                        url: storeURL,
-                        allowsSave: false,
-                        cloudKitDatabase: .none
-                    )
-                    let tempContainer = try ModelContainer(for: schema, configurations: [tempConfig])
-                    let tempContext = tempContainer.mainContext
-                    let descriptor = FetchDescriptor<MovieData>()
-                    let movieCount = try tempContext.fetch(descriptor).count
-                    let userDataDescriptor = FetchDescriptor<UserMovieData>()
-                    let userDataCount = try tempContext.fetch(userDataDescriptor).count
-                    hasUserData = userDataCount > 0
-                    databaseIsEmpty = movieCount == 0
+                    let contents = try storeContents(at: storeURL, schema: schema)
+                    hasUserData = contents.userRecords > 0
+                    databaseIsEmpty = contents.movies == 0
                     if databaseIsEmpty {
-                        shouldReplace = userDataCount == 0
+                        shouldReplace = contents.userRecords == 0
                     }
                 } catch {
                     print("⚠️ Could not open existing database (treating as corrupted): \(error)")

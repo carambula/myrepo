@@ -48,6 +48,7 @@ struct MovieDetailView: View {
     @State private var localIsRewatched: Bool
     @State private var localIsListened: Bool
     @State private var localIsSaved: Bool
+    @State private var showListSelector = false
     @State private var localIsOwnedDisc: Bool
     @State private var buttonScale: [String: CGFloat] = [:]
     @State private var legacySourcesSnapshot: [LegacySourceSnapshot] = []
@@ -1338,7 +1339,18 @@ struct MovieDetailView: View {
                     }
 
                     VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                        LetterboxdMovieMenu(movie: displayMovie)
+                        HStack(spacing: DesignSystem.Spacing.sm) {
+                            Button {
+                                showListSelector = true
+                            } label: {
+                                Label("Add to List", systemImage: DesignSystem.Icon.list)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DesignSystem.Color.textPrimary)
+                            }
+                            .buttonStyle(.bordered)
+                            .sheet(isPresented: $showListSelector) { ListSelectorView(movie: displayMovie) }
+                            LetterboxdMovieMenu(movie: displayMovie)
+                        }
                         LetterboxdHistoryView(movie: movie)
                     }
 

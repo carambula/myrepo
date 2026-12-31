@@ -34,6 +34,9 @@ final class MovieData {
     var lastUpdated: Date
     var createdAt: Date // When movie was first added
     var cloudKitRecordID: String?
+    /// Added for a user list from Min Cloud's description of it, not by the catalog. Catalog sync
+    /// clears this when it delivers the film, and leaves these out when it counts what it has.
+    var isListOnly: Bool = false
     
     // Relationships - Old (kept for backward compatibility during migration)
     @Relationship(deleteRule: .cascade, inverse: \MovieState.movie)
@@ -523,6 +526,15 @@ public final class DataSource {
     public var createdAt: Date // When this list was created (for local lists)
     public var isRankedList: Bool = false // Whether this is a ranked list (movies have ranking numbers)
     
+    // User lists only (`type == "local"`), see DATA_CONTRACT.md
+    /// The Min Cloud account this list syncs with. Nil for a list that lives on this device only.
+    public var accountKey: String?
+    public var listDescription: String?
+    public var seriesId: String? // Groups yearly editions of one list
+    public var editionLabel: String? // e.g. "2026"
+    public var createdBy: String? // "user" or "agent"
+    public var revision: Int = 0 // Last Min Cloud revision applied here
+    
     // Relationships
     @Relationship(deleteRule: .cascade, inverse: \MovieDataSource.dataSource)
     var movieDataSources: [MovieDataSource]? // Old schema
@@ -958,6 +970,15 @@ final class SourceContent {
     var sourceUrl: String? // Direct URL to this content item
     var applePodcastsUrl: String?
     var spotifyUrl: String?
+    
+    // Entries of user lists. An entry whose film is not identified yet has no movie, only a title.
+    var entryId: String?
+    var picker: String?
+    var category: String?
+    var position: Double = 0
+    var note: String?
+    var itemTitle: String?
+    var itemYear: Int?
     
     // Timestamps
     var lastUpdated: Date

@@ -7,7 +7,7 @@ description: Use the scoped Min Cloud CLI for a user's movies, podcasts, video s
 
 If this agent already has Min Cloud tools through an MCP connector, use those instead of the CLI. The connector address is `https://min-cloud-production.up.railway.app/mcp`.
 
-Run `status` first. It says whether this agent is connected, as whom, and to which apps. If it is not connected, ask the human for a code from any min app (Settings, Agent Access, Connect an agent), run `connect CODE --name <your name>`, and tell them the four-digit check number it prints so they can approve. Never ask for account credentials or a token, and never print the saved one. A runtime that injects `MIN_AGENT_TOKEN` still works and overrides the saved connection.
+Run `status` first. It says whether this agent is connected, as whom, and to which apps. If it is not connected, ask the human for a code from any min app (Settings, Agent Access, Connect an agent), run `connect CODE --name <your name>`, and tell them the four-digit check number it prints so they can approve. If this agent cannot run the CLI or keep its file between sessions, ask the human to open `https://min-cloud-production.up.railway.app/connect/api-key` instead and give you the `minagt_` token it shows; use it with the HTTP calls below. Never ask for account credentials, and never print a token back. A runtime that injects `MIN_AGENT_TOKEN` still works and overrides the saved connection.
 
 Run the standalone Node client from this repo or the user's downloaded `min-agent.mjs`. It defaults to Min Cloud. Only use `MIN_AGENT_URL` for a gateway the human selected. When a command fails, relay its `message` and `hint` as written; they say what failed and what to do next.
 
@@ -33,7 +33,7 @@ Base URL (reachable from a VM):
 
 `https://min-cloud-production.up.railway.app`
 
-Use the connection made for the target gateway. A Min Cloud connection and a local gateway token are not interchangeable.
+`GET /agent` on that address is the full guide for an agent that only has HTTP. Use the connection made for the target gateway. A Min Cloud connection and a local gateway token are not interchangeable.
 
 ## List tools
 

@@ -79,7 +79,7 @@ Rules live in `apps/WatchedIt/Docs/DATA_CONTRACT.md` and `PODCAST_INGEST_PARITY_
 - Live: https://min-cloud-production.up.railway.app
 - Admin: `/admin` (needs `ADMIN_TOKEN`)
 - Health: `/health`
-- Agent HTTP (VM-reachable): `GET /tools`, `POST /invoke`. Agents use the CLI at `/min-agent.mjs`, which connects with a one-time code and sends its own token.
+- Agent HTTP (VM-reachable): `GET /agent` (guide), `GET /tools`, `POST /invoke`. Agents connect through `/mcp`, with a token from `/connect/api-key`, or with the CLI at `/min-agent.mjs` and a one-time code.
 - Project: https://railway.com/project/eb333f4f-f09f-4ed8-9cfc-eaf4a66f09cf
 
 Local:
@@ -101,7 +101,8 @@ Every min app is agent-ready (read/write + undo). Connecting was rebuilt in Dece
 
 - **Connecting.** In any app: Settings → **Agent Access** → **Connect an agent** (or Account on the Min Cloud website). The person gets a one-time code, the agent runs `min-agent connect CODE`, the person checks a four-digit number and approves per app. Nobody sees or copies a token: the CLI makes it up and Min Cloud stores only a hash. One connection covers every app approved, and connecting again under the same name replaces the old one.
 - **Connecting without a script.** Assistants that support custom connectors (remote MCP) take `https://min-cloud-production.up.railway.app/mcp` and sign in with OAuth. The result is an ordinary agent connection. Code: `services/min-cloud/src/routes/mcp.ts`, `src/lib/agent-oauth.ts`.
-- **No other way in for a person.** Min Cloud has no endpoint that hands a signed-in person a token. Still there for operators: `MIN_AGENT_TOKEN` for runtimes that inject one, the bootstrap connection, and the admin-only `POST /v1/admin/agent/connections`.
+- **Connecting with a token.** For agents that can only send web requests, the way Cadence's agent connects. The person opens `/connect/api-key`, signs in, chooses access per app and gives the agent the `minagt_` token shown once. `/agent` is the public guide to send the agent. Code: `services/min-cloud/src/lib/agent-keys.ts`, `public/connect-key.html`. This is the only place a person sees a token.
+- **For operators:** `MIN_AGENT_TOKEN` for runtimes that inject one, the bootstrap connection, and the admin-only `POST /v1/admin/agent/connections`.
 - **Libraries.** mov and pod are the real Min Cloud records. vid, cyc, spin and fit live on the device, so agents read a copy that the app uploads (`AgentSnapshotUploader`) while a connected agent has access. Reads carry `snapshot.refreshedAt`. What an agent changes in a copy never reaches the device.
 - **Failures.** Every agent error is a sentence in `message` with a `reason` and usually a `hint`. The table is in `packages/agent-kit/README.md`.
 - **Code.** Server: `services/min-cloud/src/lib/agent-pairing.ts`, `agent.ts`, `routes/agent.ts`. CLI: `services/min-cloud/public/min-agent.mjs`. Apps: `packages/design-system/swift/Sources/MinAppKit/Agent/`, where `AgentPairingModel` holds the flow and the views only render it.
@@ -247,7 +248,7 @@ Lots of `origin/cursor/…` branches are merged leftovers. Do not treat a remote
 - Do not put submitter name/email on GitHub issues. Use Min Cloud `GET /internal/feedback/{id}`.
 - UI work: 24pt content / 16pt chrome; three spaces in metadata; 2-column flexible grids only.
 - After token edits in `packages/design-system/src/tokens/`, run `npm run build` so `native/` Swift/Kotlin/XML update.
-- Do not commit secrets. The admin token and the bootstrap agent token live in Railway. An agent's own token lives only in that agent's credentials file; no app or web page shows one.
+- Do not commit secrets. The admin token and the bootstrap agent token live in Railway. An agent's token from a code lives only in that agent's credentials file. A token made on `/connect/api-key` is shown once to the signed-in person and goes nowhere else.
 - Prefer Min Cloud + tests for verification in this VM. Say so if a flow still needs Xcode on a phone.
 
 ### Pointers

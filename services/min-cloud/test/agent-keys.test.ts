@@ -58,44 +58,96 @@ const call = async (method: string, path: string, token?: string, body?: unknown
 }));
 const make = (name: string, grants: object, token = session) => call("POST", "/v1/agent/keys", token, { name, grants });
 
-dbTest("the guide and the catalog tell an agent where to get a token and how to send it", async () => {
+test("the connector spec is read the way Cadence reads it", async () => {
+  const { decodeSpec, discovery, isSafeRedirect } = await import("../src/lib/agent-connect.js");
+  // The production connect URL Cadence recorded when its page was 404ing, with the host and name changed.
+  const spec = Buffer.from(JSON.stringify({
+    version: 2,
+    connector: { name: "custom.min-cloud", mode: "api_key", hosts: ["min-cloud-production.up.railway.app"],
+      token_proxy: [{ field: "access_token", placement: "bearer_header" }] }
+  })).toString("base64");
+  const found = discovery({ service: "min-cloud", spec, redirect_uri: "https://min-cloud-production.up.railway.app/done" },
+    "min-cloud-production.up.railway.app");
+  assert.deepEqual(
+    [found.ok, found.connector, found.mode, found.token_field, found.placement, found.token_prefix, found.hosts_match, found.redirect_ok],
+    [true, "custom.min-cloud", "api_key", "access_token", "bearer_header", "minagt_", true, true]);
+  assert.equal(discovery({ spec }, "elsewhere.example").hosts_match, false);
+  assert.deepEqual(decodeSpec(""), {});
+  assert.throws(() => decodeSpec("%%%not-base64%%%"));
+  const connector = { hosts: ["listed.example"] };
+  assert.equal(isSafeRedirect("https://listed.example/cb", connector, "elsewhere.example"), true);
+  assert.equal(isSafeRedirect("http://localhost:8000/done", {}, "localhost:4000"), true);
+  assert.equal(isSafeRedirect("http://localhost:8000/done", {}, "min.example"), false);
+  assert.equal(isSafeRedirect("https://evil.example/steal", connector, "min.example"), false);
+  assert.equal(isSafeRedirect("javascript:alert(1)", connector, "min.example"), false);
+  assert.equal(isSafeRedirect("http://evil.example/x", connector, "min.example"), false);
+});
+
+dbTest("the guide and the catalog read like Cadence's, and the Cadence-style calls work", async () => {
   const guide = await fetch(`${base}/agent`);
   assert.equal(guide.status, 200);
-  assert.match(guide.headers.get("content-type") ?? "", /^text\/plain/);
+  assert.match(guide.headers.get("content-type") ?? "", /^text\/markdown/);
   const text = await guide.text();
-  for (const part of [`${base}/connect/api-key`, "Authorization: Bearer minagt_", `${base}/v1/whoami`, `${base}/tools`, `${base}/invoke`]) {
+  for (const part of [`GET ${base}/agent.json`, `POST ${base}/agent/whoami`, `POST ${base}/agent/actions/{name}`,
+    `${base}/connect/api-key`, "Authorization: Bearer minagt_", "connect_complete", "### `list_movies`"]) {
     assert.ok(text.includes(part), part);
   }
   const catalog = (await call("GET", "/agent.json")).body;
-  assert.deepEqual([catalog.guide, catalog.connect], ["/agent", "/connect/api-key"]);
-  const missing = await call("GET", "/tools");
-  assert.deepEqual([missing.status, missing.body.reason], [401, "token_missing"]);
-  assert.match(missing.body.hint, /\/connect\/api-key/);
+  assert.deepEqual([catalog.guide, catalog.connect, catalog.whoami], ["/agent", "/connect/api-key", "/agent/whoami"]);
+  assert.ok(catalog.actions_catalog.some((action: any) => action.name === "list_movies" && action.input));
+
+  const missing = await call("POST", "/agent/whoami", undefined, {});
+  assert.deepEqual([missing.status, missing.body.ok, missing.body.error.code], [401, false, "unauthorized"]);
+
+  const token = (await make("Cadence style", { mov: "write", fit: "read" })).body.token;
+  const who = await call("POST", "/agent/whoami", token, {});
+  assert.equal(who.status, 200, JSON.stringify(who.body));
+  assert.deepEqual([who.body.ok, who.body.data.name, who.body.data.access], [true, "Cadence style", { mov: "write", fit: "read" }]);
+  assert.ok(who.body.data.user_id);
+
+  const listed = await call("POST", "/agent/catalog", token, {});
+  assert.ok(listed.body.data.actions.some((action: any) => action.name === "list_movies"));
+  assert.ok(!listed.body.data.actions.some((action: any) => action.name === "export_vid_library"));
+
+  const read = await call("POST", "/agent/actions/list_movies", token, { query: "Heat" });
+  assert.deepEqual([read.status, read.body.ok, read.body.action, Array.isArray(read.body.data.movies)], [200, true, "list_movies", true]);
+  const refused = await call("POST", "/agent/actions/export_vid_library", token, {});
+  assert.deepEqual([refused.status, refused.body.ok, refused.body.error.code, refused.body.reason], [403, false, "forbidden", "wrong_app"]);
+  assert.match(refused.body.error.message, /isn't allowed to read vid min/);
+  const unknown = await call("POST", "/agent/actions/no_such_action", token, {});
+  assert.deepEqual([unknown.body.ok, unknown.body.action], [false, "no_such_action"]);
+  assert.equal((await call("POST", "/agent/actions/list_movies", token, ["not", "an", "object"])).status, 400);
+
+  const checked = await call("POST", "/v1/agent/keys/check", token, {});
+  assert.deepEqual([checked.status, checked.body.name], [200, "Cadence style"]);
+  assert.equal((await call("POST", "/v1/agent/keys/check", "minagt_not_a_real_token", {})).status, 401);
 });
 
-dbTest("the token page cannot be framed or cached, and describes itself to a program", async () => {
+dbTest("the token page is not cached, answers the connector discovery, and offers the apps", async () => {
   const page = await fetch(`${base}/connect/api-key?service=Tobo`, { headers: { Accept: "text/html" } });
   assert.equal(page.status, 200);
   assert.equal(page.headers.get("cache-control"), "no-store");
-  assert.equal(page.headers.get("x-frame-options"), "DENY");
   assert.equal(page.headers.get("referrer-policy"), "no-referrer");
-  assert.match(page.headers.get("content-security-policy") ?? "", /default-src 'self'.*frame-ancestors 'none'/);
+  assert.match(page.headers.get("content-security-policy") ?? "", /default-src 'self'/);
   assert.match(await page.text(), /<script src="\/connect-key\.js"><\/script>/);
 
-  const described = await reply(await fetch(`${base}/connect/api-key`, { headers: { Accept: "application/json" } }));
-  assert.equal(described.body.tokenPrefix, "minagt_");
+  const described = await reply(await fetch(`${base}/connect/api-key?service=min-cloud`, { headers: { Accept: "application/json" } }));
+  assert.deepEqual([described.body.ok, described.body.token_prefix, described.body.tokenPrefix, described.body.guide],
+    [true, "minagt_", "minagt_", "/agent"]);
   assert.deepEqual(
     Object.fromEntries(described.body.apps.map((app: any) => [app.id, app.most])),
     { mov: "write", pod: "write", vid: "read", cyc: "read", spin: "read", fit: "read" }
   );
   assert.deepEqual((await call("GET", "/v1/agent/keys/options")).body.apps, described.body.apps);
+  const bad = await fetch(`${base}/connect/api-key?spec=%%%`, { headers: { Accept: "application/json" } });
+  assert.equal(bad.status, 400);
 });
 
 dbTest("every element the page script looks up exists in the page", async () => {
   const [html, script] = await Promise.all(["connect-key.html", "connect-key.js"].map(file =>
     readFile(new URL(`../public/${file}`, import.meta.url), "utf8")));
-  const ids = new Set([...script.matchAll(/\b(?:el|show|problem|busy)\("([A-Za-z]+)"/g)].map(match => match[1]));
-  assert.ok(ids.size > 10);
+  const ids = new Set([...script.matchAll(/\$\("([A-Za-z]+)"\)/g)].map(match => match[1]));
+  assert.ok(ids.size > 10, String(ids.size));
   for (const id of ids) assert.ok(html.includes(`id="${id}"`), id);
   assert.doesNotMatch(html, /<script>|onclick=|style=/, "inline code would be blocked by the page's policy");
 });
@@ -122,7 +174,7 @@ dbTest("a signed-in person makes a token, and it works as chosen", async () => {
   assert.match(refused.body.message, /Tobo isn't allowed to read vid min/);
 
   const listed = (await call("GET", "/v1/agent/connections", session)).body.connections;
-  assert.deepEqual(listed.map((row: any) => [row.name, row.access]), [["Tobo", { mov: "write", pod: "read", fit: "read" }]]);
+  assert.deepEqual(listed.filter((row: any) => row.name === "Tobo").map((row: any) => [row.name, row.access]), [["Tobo", { mov: "write", pod: "read", fit: "read" }]]);
 });
 
 dbTest("only a signed-in person can make a token", async () => {

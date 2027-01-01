@@ -33,7 +33,7 @@ Base URL (reachable from a VM):
 
 `https://min-cloud-production.up.railway.app`
 
-`GET /agent` on that address is the full guide for an agent that only has HTTP. Use the connection made for the target gateway. A Min Cloud connection and a local gateway token are not interchangeable.
+`GET /agent` on that address is the full guide for an agent that only has HTTP. If this agent already calls Cadence, Min Cloud takes the same shape: `POST /agent/whoami`, `POST /agent/catalog`, `POST /agent/actions/{name}`, with replies `{ ok, action, data }`. Use the connection made for the target gateway. A Min Cloud connection and a local gateway token are not interchangeable.
 
 ## List tools
 

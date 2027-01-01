@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { withTransaction } from "../db.js";
 import { mostAccess } from "./agent-library.js";
 import {
-  AGENT_TOKEN_PREFIX, APPS, APP_IDS, AgentError, grantsForScopes, scopesForGrants
+  AGENT_TOKEN_PREFIX, APPS, APP_IDS, AgentError, TOOLS, grantsForScopes, scopesForGrants
 } from "./agent-protocol.js";
 import { hashToken } from "./passwords.js";
 
@@ -65,71 +65,87 @@ export async function createKey(userId: string, input: { name?: unknown; grants?
   });
 }
 
-/** The page an agent is sent to first. Plain text, written to the agent. */
-export const agentGuide = (base: string) => `# Min Cloud agent guide
+type Tool = { name: string; kind: string; app?: string; description: string; scopes: string[]; inputSchema: unknown };
 
-You are an AI agent acting for a person on their min apps: mov min (movies), pod min
-(podcasts), vid min (videos), cyc min (cycling races), spin min (bikes and rides) and
-fit min (interval timers). Use only what is described here. Do not invent data.
-
-Base URL: ${base}
-
-## Get a token
-
-You need a token that starts with \`${AGENT_TOKEN_PREFIX}\`. If you do not have one, ask your person to open:
-
-${base}/connect/api-key
-
-They sign in, choose which apps you may use, and the page shows a token. They give it to you.
-
-- Never ask for their email or password, and never sign in for them.
-- The token is a secret. Do not repeat it back, log it, or put it in anything you publish.
-- If your runtime has a secret store, keep it there. A token works until your person revokes it.
-
-Two other ways to connect, if your runtime supports them:
-
-- A connector: add \`${base}/mcp\` as a custom connector (MCP server). Your person signs in when asked.
-- A command line: \`curl -fsSLO ${base}/min-agent.mjs\`, then \`node min-agent.mjs connect CODE\` with a code
-  your person gets in any min app under Settings, Agent Access.
-
-## Send the token
-
-Every call needs:
-
-\`\`\`
-Authorization: Bearer ${AGENT_TOKEN_PREFIX}…
-Content-Type: application/json
-\`\`\`
-
-## Start here
-
-1. \`GET ${base}/v1/whoami\` says whose account this is, which apps you may use, and how fresh each copy is.
-2. \`GET ${base}/tools\` lists the actions your token allows, with their inputs.
-3. \`POST ${base}/invoke\` runs one:
-
-\`\`\`
-{ "name": "list_movies", "arguments": { "query": "Heat" } }
-\`\`\`
-
-\`GET ${base}/agent.json\` is the full catalog and needs no token.
-
-## When a call fails
-
-The reply is JSON with \`error\`, \`message\`, \`reason\` and often \`hint\`. Tell your person the \`message\` as
-written; it says what failed and what to do next.
-
-- \`token_missing\`: you sent no token. Send the header above.
-- \`token_unknown\`: this server does not know the token. Ask for a new one.
-- \`revoked\` or \`replaced\`: your person ended this connection. Ask for a new token.
-- \`wrong_app\`: the token is not allowed that app or that change. The message lists what is granted.
-
-## Rules
-
-- Read first, pick a stable id from the result, and change only what your person asked for.
-- A change returns an \`undoId\`. Keep it: the \`undo\` action with that id reverts the change for 7 days.
-- After a timeout, check \`list_audit_log\` and the current state before trying a change again.
-- mov min and pod min are the person's real library. vid, cyc, spin and fit min are copies the app
-  sends from the device when it is opened. Each read carries \`snapshot.refreshedAt\`. When it is
-  \`null\`, no copy has arrived: pass on the \`note\` and never report the library as empty.
-- You cannot sign in, make or revoke tokens, or change the account. Those stay with your person.
-`;
+/** The public guide an agent fetches first, laid out like Cadence's /agent. */
+export function agentGuide(base: string) {
+  const tools = TOOLS as unknown as Tool[];
+  const lines = [
+    "# Min Cloud agent API",
+    "",
+    "You are an AI agent acting on a human's Min Cloud account for their min apps:",
+    "mov min (movies), pod min (podcasts), vid min (videos), cyc min (cycling races),",
+    "spin min (bikes and rides) and fit min (interval timers).",
+    `The human gives you a token that starts with \`${AGENT_TOKEN_PREFIX}\`. Use only the`,
+    "endpoints below. Do not invent movies, shows, races, rides, or timers.",
+    "",
+    `Base URL: ${base}`,
+    "",
+    "## Auth",
+    "",
+    "Every action call needs:",
+    "",
+    "```",
+    `Authorization: Bearer ${AGENT_TOKEN_PREFIX}…`,
+    "Content-Type: application/json",
+    "```",
+    "",
+    "The token cannot sign in, make or revoke tokens, or change the account.",
+    "Those stay with the human.",
+    "",
+    "## Start here",
+    "",
+    `1. \`GET ${base}/agent.json\` — full action catalog (this file's machine form).`,
+    `2. \`POST ${base}/agent/whoami\` — \`{ user_id, name, scopes, access, snapshots }\`.`,
+    `3. \`POST ${base}/agent/actions/{name}\` with a JSON object body (\`{}\` is valid).`,
+    "",
+    "If you were given a `/connect/api-key` link, open it in a browser. The human",
+    `signs in or pastes a \`${AGENT_TOKEN_PREFIX}\` token. The page shows the secret — copy it.`,
+    "**Do not look up a credential in a vault by name.**",
+    "A \"credential not found\" error means you skipped the token. Call Min Cloud with:",
+    "",
+    "```",
+    `Authorization: Bearer ${AGENT_TOKEN_PREFIX}…`,
+    "```",
+    "",
+    "If you opened the connect page as a popup, listen for `postMessage`",
+    "`{ type: \"connect_complete\", access_token }`. Discovery:",
+    `\`GET ${base}/connect/api-key?service=min-cloud\` with \`Accept: application/json\`.`,
+    "",
+    "If you have no token, ask the human to open:",
+    `${base}/connect/api-key`,
+    "They sign in, choose which apps you may use, and give you the token the page shows.",
+    "Never ask for their email or password. Never repeat the token back, log it, or publish it.",
+    "",
+    "Success: `{ \"ok\": true, \"action\": \"list_movies\", \"data\": { } }`",
+    "Failure: `{ \"ok\": false, \"action\": \"…\", \"error\": { \"code\": \"…\", \"message\": \"…\" } }`",
+    "The message says what failed and what to do next. Tell the human that sentence as written.",
+    "",
+    "Min Cloud does not host an in-app chat. Use these actions from your own",
+    "model and environment. Do **not** call first-party routes such as `/v1/me`",
+    "with this token.",
+    "",
+    "The same catalog is also at `GET /tools`, and `POST /invoke` with",
+    "`{ \"name\": \"list_movies\", \"arguments\": { } }` runs an action. `/mcp` is the same",
+    "actions over MCP for assistants that connect that way.",
+    "",
+    "## Access",
+    "",
+    "- Each app is granted separately: `mov.read`, `mov.write`, and the same for `pod`, `vid`, `cyc`, `spin` and `fit`.",
+    "- mov min and pod min are the human's real library, and can be read and changed.",
+    "- vid, cyc, spin and fit min live on the device. You read a copy the app sends when it is opened, and it is read only.",
+    "- A read of a copy carries `snapshot.refreshedAt`. When it is `null`, no copy has arrived yet:",
+    "  pass on the `note`, ask the human to open that app while signed in to Min Cloud, and never report the library as empty.",
+    "- A change returns an `undoId`. `undo` with that id reverts it for 7 days. After a timeout, check",
+    "  `list_audit_log` and the current state before trying a change again.",
+    "- Read first, pick a stable id from the result, and change only what the human asked for.",
+    "",
+    "## Actions",
+    ""
+  ];
+  for (const tool of tools) {
+    lines.push(`### \`${tool.name}\` (\`${tool.scopes.join(" ")}\`)`, "", tool.description, "", "Input JSON Schema:", "",
+      "```json", JSON.stringify(tool.inputSchema, null, 2), "```", "");
+  }
+  return lines.join("\n");
+}

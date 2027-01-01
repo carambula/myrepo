@@ -13,7 +13,9 @@ Add `https://min-cloud-production.up.railway.app/mcp` to an assistant as a custo
 
 For an agent that can only send web requests: no connector, no Node, or no disk that lasts between sessions. The person opens `https://min-cloud-production.up.railway.app/connect/api-key`, signs in, chooses access per app and gets a `minagt_` token to give the agent. The agent sends it as `Authorization: Bearer` to `/v1/whoami`, `/tools` and `/invoke`.
 
-- **Send the agent to `/agent` first.** It is a public plain-text guide, written to the agent, that says how to ask for a token and how to call Min Cloud.
+- **Send the agent to `/agent` first.** It is a public markdown guide, laid out like Cadence's, that says how to ask for a token and how to call Min Cloud.
+- **Same calls as Cadence.** `POST /agent/whoami`, `POST /agent/catalog` and `POST /agent/actions/{name}` with the token as `Authorization: Bearer`. A reply is `{ "ok": true, "action": "…", "data": { } }` or `{ "ok": false, "action": "…", "error": { "code": "…", "message": "…" } }`. `/agent.json` lists every action in Cadence's catalog shape too.
+- **Connector links work as they do for Cadence.** A connector can open `/connect/api-key?service=…&spec=…&state=…&redirect_uri=…`. The page hands the token back by `postMessage` (`connect_complete`) or in the redirect, and only to this host or a host the spec lists. With `Accept: application/json` the address answers the same discovery document Cadence does.
 - **The token is shown once.** Min Cloud keeps only its hash. Making a token with the same name replaces the earlier one, and it is listed and revoked under Agent Access like any other connection.
 - **The person sees this token.** That is the price of needing nothing on the agent's side. Prefer the connector or the code where the agent can use them.
 - Code: `services/min-cloud/src/lib/agent-keys.ts`, `POST /v1/agent/keys` in `src/routes/agent.ts`, and the page in `public/connect-key.html`.

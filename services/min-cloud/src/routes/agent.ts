@@ -12,6 +12,7 @@ import {
   statusForToken
 } from "../lib/agent.js";
 import { query } from "../db.js";
+import { discovery, SpecError } from "../lib/agent-connect.js";
 import { agentGuide, createKey, keyOptions } from "../lib/agent-keys.js";
 import { importLibrary } from "../lib/agent-library.js";
 import { approvePairing, claimPairing, endPairing, pairingStatus, startPairing } from "../lib/agent-pairing.js";
@@ -38,7 +39,12 @@ const fail = (res: import("express").Response, error: unknown) => {
 router.get("/agent.json", (_req, res) => {
   res.json({
     guide: "/agent", connect: "/connect/api-key", cli: "/min-agent.mjs", mcp: "/mcp", account: "/#account",
-    whoami: "/v1/whoami", catalog: "/tools", invoke: "/invoke", tools: describeTools()
+    whoami: "/agent/whoami", catalog: "/agent/catalog", actions: "/agent/actions/{name}",
+    tools: describeTools(),
+    // Cadence's catalog shape, for agents that already read one.
+    actions_catalog: describeTools().map(tool => ({
+      name: tool.name, description: tool.description, scope: tool.scopes.join(" "), input: tool.inputSchema
+    }))
   });
 });
 
@@ -50,7 +56,73 @@ const origin = (req: Request) => {
 };
 
 router.get("/agent", (req, res) => {
-  res.type("text/plain; charset=utf-8").send(agentGuide(origin(req)));
+  res.set({ "Access-Control-Allow-Origin": "*", "Content-Type": "text/markdown; charset=utf-8" }).send(agentGuide(origin(req)));
+});
+
+// The calls Cadence agents make: POST /agent/whoami, /agent/catalog and /agent/actions/{name}.
+// Same engine as /invoke, in Cadence's reply shape. Errors also keep Min Cloud's message, reason and hint.
+const cadenceFail = (res: Response, action: string, error: unknown) => {
+  if (error instanceof AgentHttpError) {
+    const { error: code, ...rest } = error.toJSON() as { error: string } & Record<string, unknown>;
+    res.status(error.status).json({ ok: false, action, error: { code, ...rest }, ...rest });
+    return;
+  }
+  res.status(500).json({ ok: false, action, error: { code: "error", message: "Unexpected agent error." } });
+};
+
+const objectBody = (req: Request) => {
+  const body = req.body ?? {};
+  if (typeof body !== "object" || Array.isArray(body)) throw new AgentHttpError("invalid_input", "Send a JSON object. {} is valid.");
+  return body as Record<string, unknown>;
+};
+
+router.post("/agent/whoami", async (req, res) => {
+  try {
+    const who: Record<string, any> = await invokeForToken(readBearer(req), "whoami", {});
+    res.set("Cache-Control", "no-store").json({
+      ok: true, action: "whoami",
+      data: {
+        user_id: who.connection.userId, name: who.connection.name, connection: who.connection.name,
+        scopes: who.scopes, access: grantsForScopes(who.scopes), snapshots: who.snapshots
+      }
+    });
+  } catch (error) {
+    cadenceFail(res, "whoami", error);
+  }
+});
+
+router.post("/agent/catalog", async (req, res) => {
+  try {
+    const { tools } = await listToolsForToken(readBearer(req));
+    res.set("Cache-Control", "no-store").json({
+      ok: true, action: "catalog",
+      data: { actions: tools.map((tool: { name: string; description: string; scopes: string[]; inputSchema: unknown }) => ({
+        name: tool.name, description: tool.description, scope: tool.scopes.join(" "), input: tool.inputSchema
+      })) }
+    });
+  } catch (error) {
+    cadenceFail(res, "catalog", error);
+  }
+});
+
+router.post("/agent/actions/:name", async (req, res) => {
+  const name = String(req.params.name);
+  try {
+    const { ok: _ok, ...data }: Record<string, any> = await invokeForToken(readBearer(req), name, objectBody(req));
+    res.set("Cache-Control", "no-store").json({ ok: true, action: name, data });
+  } catch (error) {
+    cadenceFail(res, name, error);
+  }
+});
+
+// A token pasted on the connect page is checked here before it goes any further.
+router.post("/v1/agent/keys/check", async (req, res) => {
+  try {
+    const who: Record<string, any> = await invokeForToken(readBearer(req), "whoami", {});
+    res.set("Cache-Control", "no-store").json({ ok: true, name: who.connection.name, access: grantsForScopes(who.scopes) });
+  } catch (error) {
+    fail(res, error);
+  }
 });
 
 // For agents that can only send web requests. The person makes a token here and gives it to the agent.
@@ -58,18 +130,19 @@ const keyPage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
 
 router.get("/connect/api-key", (req, res) => {
   if (!req.accepts("html") && req.accepts("json")) {
-    res.json({
-      ok: true, service: "min-cloud", mode: "api_key", placement: "bearer_header", ...keyOptions(),
-      guide: "/agent", catalog: "/agent.json", whoami: "/v1/whoami"
-    });
+    try {
+      res.set("Cache-Control", "no-store").json({ ...discovery(req.query as Record<string, unknown>, req.get("host")), ...keyOptions() });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error instanceof SpecError ? error.message : "Bad request." });
+    }
     return;
   }
-  // The page shows a secret: it must not be framed, cached, or leak its address to other sites.
+  // The page shows a secret, so it is not cached and runs no inline code. A connector may show it
+  // inside its own frame, as Cadence allows, and hears the result by postMessage.
   res.set({
     "Cache-Control": "no-store",
-    "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors *; base-uri 'none'; form-action 'none'"
   }).sendFile(keyPage);
 });
 

@@ -32,7 +32,7 @@ app.use(express.json({ limit: "20mb" }));
 app.use(express.static(publicDir, {
   setHeaders: (res, file) => {
     // The same rule as its /connect/api-key route: this page shows a secret.
-    if (file.endsWith("connect-key.html")) res.set({ "Cache-Control": "no-store", "X-Frame-Options": "DENY" });
+    if (file.endsWith("connect-key.html")) res.set({ "Cache-Control": "no-store" });
   }
 }));
 

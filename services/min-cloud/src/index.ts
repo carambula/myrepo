@@ -29,7 +29,12 @@ const publicDir = path.resolve(here, "../public");
 app.use(cors());
 app.use("/v1/mov/letterboxd", letterboxdRouter);
 app.use(express.json({ limit: "20mb" }));
-app.use(express.static(publicDir));
+app.use(express.static(publicDir, {
+  setHeaders: (res, file) => {
+    // The same rule as its /connect/api-key route: this page shows a secret.
+    if (file.endsWith("connect-key.html")) res.set({ "Cache-Control": "no-store", "X-Frame-Options": "DENY" });
+  }
+}));
 
 app.get("/health", async (_req, res) => {
   try {

@@ -1,4 +1,6 @@
-import { Router, type Request } from "express";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { requireAdmin, requireUser, type AuthUser } from "../auth.js";
 import {
   AgentHttpError,
@@ -10,6 +12,7 @@ import {
   statusForToken
 } from "../lib/agent.js";
 import { query } from "../db.js";
+import { agentGuide, createKey, keyOptions } from "../lib/agent-keys.js";
 import { importLibrary } from "../lib/agent-library.js";
 import { approvePairing, claimPairing, endPairing, pairingStatus, startPairing } from "../lib/agent-pairing.js";
 import { failure, grantsForScopes } from "../lib/agent-protocol.js";
@@ -33,7 +36,41 @@ const fail = (res: import("express").Response, error: unknown) => {
 };
 
 router.get("/agent.json", (_req, res) => {
-  res.json({ cli: "/min-agent.mjs", mcp: "/mcp", account: "/#account", catalog: "/tools", invoke: "/invoke", tools: describeTools() });
+  res.json({
+    guide: "/agent", connect: "/connect/api-key", cli: "/min-agent.mjs", mcp: "/mcp", account: "/#account",
+    whoami: "/v1/whoami", catalog: "/tools", invoke: "/invoke", tools: describeTools()
+  });
+});
+
+/** The address agents are given, so the guide names the host they reached. */
+const origin = (req: Request) => {
+  const host = req.get("host") ?? "";
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host);
+  return `${local ? req.protocol : "https"}://${host}`;
+};
+
+router.get("/agent", (req, res) => {
+  res.type("text/plain; charset=utf-8").send(agentGuide(origin(req)));
+});
+
+// For agents that can only send web requests. The person makes a token here and gives it to the agent.
+const keyPage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../public/connect-key.html");
+
+router.get("/connect/api-key", (req, res) => {
+  if (!req.accepts("html") && req.accepts("json")) {
+    res.json({
+      ok: true, service: "min-cloud", mode: "api_key", placement: "bearer_header", ...keyOptions(),
+      guide: "/agent", catalog: "/agent.json", whoami: "/v1/whoami"
+    });
+    return;
+  }
+  // The page shows a secret: it must not be framed, cached, or leak its address to other sites.
+  res.set({
+    "Cache-Control": "no-store",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+  }).sendFile(keyPage);
 });
 
 router.get("/tools", async (req, res) => {
@@ -107,6 +144,31 @@ router.post("/v1/agent/pairings/:id/approve", requireUser,
   pairing(req => approvePairing(owner(req), String(req.params.id), req.body?.grants)));
 router.post("/v1/agent/pairings/:id/deny", requireUser, pairing(req => endPairing(owner(req), String(req.params.id))));
 router.delete("/v1/agent/pairings/:id", requireUser, pairing(req => endPairing(owner(req), String(req.params.id))));
+
+// A person makes a token for an agent. Session only: an agent's token cannot make another.
+const KEY_WINDOW_MS = 10 * 60 * 1000;
+const KEY_MAX = 20;
+const keysMade = new Map<string, number[]>();
+export const resetKeyLimit = () => keysMade.clear();
+
+const keyLimit = (req: Request, res: Response, next: NextFunction) => {
+  const who = owner(req);
+  const recent = (keysMade.get(who) ?? []).filter(at => at > Date.now() - KEY_WINDOW_MS);
+  if (recent.length >= KEY_MAX) {
+    res.status(429).json({ error: "rate_limited", message: "Too many tokens made in a short time. Wait 10 minutes, then try again." });
+    return;
+  }
+  if (keysMade.size > 10000) keysMade.clear();
+  keysMade.set(who, [...recent, Date.now()]);
+  next();
+};
+
+router.get("/v1/agent/keys/options", (_req, res) => {
+  res.json(keyOptions());
+});
+
+router.post("/v1/agent/keys", requireUser, keyLimit,
+  pairing(req => createKey(owner(req), { name: req.body?.name, grants: req.body?.grants }), 201));
 
 // Pairing, agent side. Claiming needs no sign-in, so wrong codes are limited per address.
 const CLAIM_WINDOW_MS = 10 * 60 * 1000;

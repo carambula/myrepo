@@ -931,6 +931,7 @@ export const FAILURES = {
   token_missing: () => ({
     code: 'unauthorized', status: 401,
     message: 'No agent token was sent. Get a code in any min app under Agent Access, then run min-agent connect CODE.',
+    hint: 'An agent that cannot run the CLI can ask its person for a token at /connect/api-key on this server. /agent explains how.',
   }),
   token_unknown: () => ({
     code: 'unauthorized', status: 401,

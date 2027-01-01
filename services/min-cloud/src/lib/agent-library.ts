@@ -9,6 +9,8 @@ import { podcastIdFromFeed } from "./passwords.js";
 type Input = Record<string, unknown>;
 type Library = ReturnType<typeof emptyLibrary>;
 export const snapshotApps = Object.keys(APP_FIELDS).filter(app => app !== "mov" && app !== "pod");
+/** Changes to the device-only apps would never reach the device, so they are offered read-only. */
+export const mostAccess = (app: string) => (snapshotApps.includes(app) ? "read" : "write");
 
 // Serialize a user's read-modify-write and undo operations, including the first
 // write when no library row exists yet. The caller owns the transaction.

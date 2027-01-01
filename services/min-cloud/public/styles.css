@@ -402,3 +402,9 @@ th, td {
 @media (prefers-color-scheme: dark) { .authorize-error { color: #f2a199; } }
 button.link-button { background: none; color: var(--muted); padding: 0; font-size: 13px; text-decoration: underline; }
 .pairing-help h2 { margin: 0; font-size: 18px; }
+.key-token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.authorize h2 { margin: 0; font-size: 18px; }
+.key-grant { grid-template-columns: auto 1fr; justify-items: start; }
+.key-grant input[type="checkbox"] { width: auto; margin: 0; }
+.authorize > form + form, .authorize > form + p, .authorize > p + form { margin-top: var(--space-lg); }
+.authorize .row { align-items: baseline; }

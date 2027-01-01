@@ -9,6 +9,17 @@ Add `https://min-cloud-production.up.railway.app/mcp` to an assistant as a custo
 - **Protocol:** `/mcp` serves both the 2026-07-28 MCP revision and the earlier `initialize` handshake. An existing `minagt_` token also works there as a bearer token.
 - Code: `services/min-cloud/src/routes/mcp.ts`, `src/lib/agent-mcp.ts`, `agent-oauth.ts`, `oauth-clients.ts`, and the page in `public/authorize.html`.
 
+## Give an agent a token
+
+For an agent that can only send web requests: no connector, no Node, or no disk that lasts between sessions. The person opens `https://min-cloud-production.up.railway.app/connect/api-key`, signs in, chooses access per app and gets a `minagt_` token to give the agent. The agent sends it as `Authorization: Bearer` to `/v1/whoami`, `/tools` and `/invoke`.
+
+- **Send the agent to `/agent` first.** It is a public markdown guide, laid out like Cadence's, that says how to ask for a token and how to call Min Cloud.
+- **Same calls as Cadence.** `POST /agent/whoami`, `POST /agent/catalog` and `POST /agent/actions/{name}` with the token as `Authorization: Bearer`. A reply is `{ "ok": true, "action": "…", "data": { } }` or `{ "ok": false, "action": "…", "error": { "code": "…", "message": "…" } }`. `/agent.json` lists every action in Cadence's catalog shape too.
+- **Connector links work as they do for Cadence.** A connector can open `/connect/api-key?service=…&spec=…&state=…&redirect_uri=…`. The page hands the token back by `postMessage` (`connect_complete`) or in the redirect, and only to this host or a host the spec lists. With `Accept: application/json` the address answers the same discovery document Cadence does.
+- **The token is shown once.** Min Cloud keeps only its hash. Making a token with the same name replaces the earlier one, and it is listed and revoked under Agent Access like any other connection.
+- **The person sees this token.** That is the price of needing nothing on the agent's side. Prefer the connector or the code where the agent can use them.
+- Code: `services/min-cloud/src/lib/agent-keys.ts`, `POST /v1/agent/keys` in `src/routes/agent.ts`, and the page in `public/connect-key.html`.
+
 ## Give an agent CLI access
 
 Nobody copies a token. The person gets a short code, the agent claims it, and the person approves.
@@ -174,7 +185,7 @@ node packages/agent-kit/src/cli.js import-library ~/Downloads/fit-min-library.js
 
 ## Security
 
-- Tokens are hashed at rest, and a Min Cloud token never leaves the agent that generated it. Revoke a Min Cloud connection in any min app or on the web, and a local token with `min-agent revoke <id>`.
+- Tokens are hashed at rest. A token from a code never leaves the agent that generated it. A token made on `/connect/api-key` is shown to the signed-in person once, on a page that cannot be framed or cached. Revoke a Min Cloud connection in any min app or on the web, and a local token with `min-agent revoke <id>`.
 - Pairing codes are stored hashed, work once and expire after 10 minutes. Starting, approving and revoking need the person's sign-in; an agent token can do none of them.
 - The HTTP server binds to `127.0.0.1` by default.
 - Audit logs never store tokens.

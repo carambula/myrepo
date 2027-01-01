@@ -69,7 +69,7 @@
           <div id="accountSummary" class="panel"></div>
           <section class="panel stack" aria-labelledby="agentTitle">
             <h2 id="agentTitle">Agent access</h2>
-            <p class="lede">Let an assistant use your min apps. You choose what it can use, and you never handle a token.</p>
+            <p class="lede">Let an assistant use your min apps. You choose what it can use.</p>
             <div id="agentList" class="stack"></div>
             <p class="meta">Add this address to your assistant as a custom connector or MCP server, then sign in when asked.</p>
             <code id="connectorUrl" class="pair-command">https://min-cloud-production.up.railway.app/mcp</code>
@@ -103,7 +103,8 @@
                 <button type="button" id="pairRetry">Get a new code</button>
               </div>
             </div>
-            <p class="meta">Your agent needs Node 18 or later and the <a href="/min-agent.mjs" download>Node CLI</a>. <code>node min-agent.mjs status</code> shows what it can use.</p>
+            <p class="meta">A code needs Node 18 or later and the <a href="/min-agent.mjs" download>Node CLI</a> on the agent's side. <code>node min-agent.mjs status</code> shows what it can use.</p>
+            <p class="meta">If your agent can only send web requests, <a href="/connect/api-key">make a token</a> and give it to the agent.</p>
           </section>
           <button id="logoutBtn" class="secondary">Sign out</button>
         </div>

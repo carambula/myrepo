@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6f4f0" />
+    <meta name="robots" content="noindex" />
+    <title>Connect Min Cloud</title>
+    <meta name="description" content="Connect an AI agent to your Min Cloud account with a minagt_ token." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c45c26'/%3E%3Ctext x='5' y='23' fill='white' font-family='sans-serif' font-size='24'%3Em%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">Min Cloud</div>
+    </header>
+    <main class="authorize">
+      <div class="hero">
+        <h1>Connect an agent</h1>
+        <p class="lede">Your agent needs a <code>minagt_</code> token as <code>Authorization: Bearer</code>. If the agent says "credential not found", copy the token from this page and send it to the agent.</p>
+      </div>
+      <p id="specWarn" class="authorize-error hidden" role="status"></p>
+
+      <form id="signIn" class="panel stack hidden">
+        <h2>Sign in to make a token</h2>
+        <label>Email<input id="email" type="email" autocomplete="username" inputmode="email" required /></label>
+        <label>Password<input id="password" type="password" autocomplete="current-password" minlength="8" required /></label>
+        <p id="signInError" class="authorize-error hidden" role="alert"></p>
+        <div class="row actions">
+          <button type="submit" id="signInButton">Sign in</button>
+          <button type="button" id="createButton" class="secondary">Create account</button>
+        </div>
+        <p class="meta">Use the same email and password as in your min apps.</p>
+      </form>
+
+      <form id="create" class="panel stack hidden">
+        <div class="row"><span>Signed in as <strong id="who"></strong>.</span> <button type="button" id="switch" class="link-button">Switch account</button></div>
+        <label>Token name<input id="name" type="text" maxlength="80" autocomplete="off" placeholder="Cursor, Claude, ChatGPT…" /></label>
+        <p class="meta">Access</p>
+        <div id="grants" class="stack"></div>
+        <p class="meta">vid, cyc, spin and fit min are read-only copies of what is on your device.</p>
+        <p id="createError" class="authorize-error hidden" role="alert"></p>
+        <button type="submit" id="makeToken">Create token and connect</button>
+      </form>
+
+      <form id="paste" class="panel stack">
+        <label>Or paste an existing agent token<input id="accessToken" name="access_token" class="key-token" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="minagt_…" /></label>
+        <p id="pasteError" class="authorize-error hidden" role="alert"></p>
+        <button type="submit" id="pasteSave" class="secondary">Connect</button>
+      </form>
+      <p class="meta" id="alsoApp">You can also connect an agent in any min app: Settings, Agent Access.</p>
+
+      <section id="done" class="panel stack hidden" aria-live="polite">
+        <p id="doneMsg">Token is ready. Copy it and send it to your agent.</p>
+        <p>The agent must call Min Cloud with:</p>
+        <p><code>Authorization: Bearer minagt_…</code></p>
+        <label>Agent token<input id="token" class="key-token" type="text" readonly autocomplete="off" spellcheck="false" /></label>
+        <button type="button" id="copyToken">Copy token</button>
+        <p class="meta">A "credential not found" error means the agent looked in its own vault instead of using this token. Paste the token into the agent chat. Send the agent <a href="/agent">the guide</a> for the full action catalog. Revoke the token later under Agent Access in any min app, or on your <a href="/#account">account page</a>.</p>
+      </section>
+    </main>
+    <script src="/connect-key.js"></script>
+  </body>
+</html>

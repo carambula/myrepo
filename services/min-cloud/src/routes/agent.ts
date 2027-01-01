@@ -1,4 +1,6 @@
-import { Router, type Request } from "express";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { requireAdmin, requireUser, type AuthUser } from "../auth.js";
 import {
   AgentHttpError,
@@ -10,6 +12,8 @@ import {
   statusForToken
 } from "../lib/agent.js";
 import { query } from "../db.js";
+import { discovery, SpecError } from "../lib/agent-connect.js";
+import { agentGuide, createKey, keyOptions } from "../lib/agent-keys.js";
 import { importLibrary } from "../lib/agent-library.js";
 import { approvePairing, claimPairing, endPairing, pairingStatus, startPairing } from "../lib/agent-pairing.js";
 import { failure, grantsForScopes } from "../lib/agent-protocol.js";
@@ -33,7 +37,113 @@ const fail = (res: import("express").Response, error: unknown) => {
 };
 
 router.get("/agent.json", (_req, res) => {
-  res.json({ cli: "/min-agent.mjs", mcp: "/mcp", account: "/#account", catalog: "/tools", invoke: "/invoke", tools: describeTools() });
+  res.json({
+    guide: "/agent", connect: "/connect/api-key", cli: "/min-agent.mjs", mcp: "/mcp", account: "/#account",
+    whoami: "/agent/whoami", catalog: "/agent/catalog", actions: "/agent/actions/{name}",
+    tools: describeTools(),
+    // Cadence's catalog shape, for agents that already read one.
+    actions_catalog: describeTools().map(tool => ({
+      name: tool.name, description: tool.description, scope: tool.scopes.join(" "), input: tool.inputSchema
+    }))
+  });
+});
+
+/** The address agents are given, so the guide names the host they reached. */
+const origin = (req: Request) => {
+  const host = req.get("host") ?? "";
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host);
+  return `${local ? req.protocol : "https"}://${host}`;
+};
+
+router.get("/agent", (req, res) => {
+  res.set({ "Access-Control-Allow-Origin": "*", "Content-Type": "text/markdown; charset=utf-8" }).send(agentGuide(origin(req)));
+});
+
+// The calls Cadence agents make: POST /agent/whoami, /agent/catalog and /agent/actions/{name}.
+// Same engine as /invoke, in Cadence's reply shape. Errors also keep Min Cloud's message, reason and hint.
+const cadenceFail = (res: Response, action: string, error: unknown) => {
+  if (error instanceof AgentHttpError) {
+    const { error: code, ...rest } = error.toJSON() as { error: string } & Record<string, unknown>;
+    res.status(error.status).json({ ok: false, action, error: { code, ...rest }, ...rest });
+    return;
+  }
+  res.status(500).json({ ok: false, action, error: { code: "error", message: "Unexpected agent error." } });
+};
+
+const objectBody = (req: Request) => {
+  const body = req.body ?? {};
+  if (typeof body !== "object" || Array.isArray(body)) throw new AgentHttpError("invalid_input", "Send a JSON object. {} is valid.");
+  return body as Record<string, unknown>;
+};
+
+router.post("/agent/whoami", async (req, res) => {
+  try {
+    const who: Record<string, any> = await invokeForToken(readBearer(req), "whoami", {});
+    res.set("Cache-Control", "no-store").json({
+      ok: true, action: "whoami",
+      data: {
+        user_id: who.connection.userId, name: who.connection.name, connection: who.connection.name,
+        scopes: who.scopes, access: grantsForScopes(who.scopes), snapshots: who.snapshots
+      }
+    });
+  } catch (error) {
+    cadenceFail(res, "whoami", error);
+  }
+});
+
+router.post("/agent/catalog", async (req, res) => {
+  try {
+    const { tools } = await listToolsForToken(readBearer(req));
+    res.set("Cache-Control", "no-store").json({
+      ok: true, action: "catalog",
+      data: { actions: tools.map((tool: { name: string; description: string; scopes: string[]; inputSchema: unknown }) => ({
+        name: tool.name, description: tool.description, scope: tool.scopes.join(" "), input: tool.inputSchema
+      })) }
+    });
+  } catch (error) {
+    cadenceFail(res, "catalog", error);
+  }
+});
+
+router.post("/agent/actions/:name", async (req, res) => {
+  const name = String(req.params.name);
+  try {
+    const { ok: _ok, ...data }: Record<string, any> = await invokeForToken(readBearer(req), name, objectBody(req));
+    res.set("Cache-Control", "no-store").json({ ok: true, action: name, data });
+  } catch (error) {
+    cadenceFail(res, name, error);
+  }
+});
+
+// A token pasted on the connect page is checked here before it goes any further.
+router.post("/v1/agent/keys/check", async (req, res) => {
+  try {
+    const who: Record<string, any> = await invokeForToken(readBearer(req), "whoami", {});
+    res.set("Cache-Control", "no-store").json({ ok: true, name: who.connection.name, access: grantsForScopes(who.scopes) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+// For agents that can only send web requests. The person makes a token here and gives it to the agent.
+const keyPage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../public/connect-key.html");
+
+router.get("/connect/api-key", (req, res) => {
+  if (!req.accepts("html") && req.accepts("json")) {
+    try {
+      res.set("Cache-Control", "no-store").json({ ...discovery(req.query as Record<string, unknown>, req.get("host")), ...keyOptions() });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error instanceof SpecError ? error.message : "Bad request." });
+    }
+    return;
+  }
+  // The page shows a secret, so it is not cached and runs no inline code. A connector may show it
+  // inside its own frame, as Cadence allows, and hears the result by postMessage.
+  res.set({
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors *; base-uri 'none'; form-action 'none'"
+  }).sendFile(keyPage);
 });
 
 router.get("/tools", async (req, res) => {
@@ -107,6 +217,31 @@ router.post("/v1/agent/pairings/:id/approve", requireUser,
   pairing(req => approvePairing(owner(req), String(req.params.id), req.body?.grants)));
 router.post("/v1/agent/pairings/:id/deny", requireUser, pairing(req => endPairing(owner(req), String(req.params.id))));
 router.delete("/v1/agent/pairings/:id", requireUser, pairing(req => endPairing(owner(req), String(req.params.id))));
+
+// A person makes a token for an agent. Session only: an agent's token cannot make another.
+const KEY_WINDOW_MS = 10 * 60 * 1000;
+const KEY_MAX = 20;
+const keysMade = new Map<string, number[]>();
+export const resetKeyLimit = () => keysMade.clear();
+
+const keyLimit = (req: Request, res: Response, next: NextFunction) => {
+  const who = owner(req);
+  const recent = (keysMade.get(who) ?? []).filter(at => at > Date.now() - KEY_WINDOW_MS);
+  if (recent.length >= KEY_MAX) {
+    res.status(429).json({ error: "rate_limited", message: "Too many tokens made in a short time. Wait 10 minutes, then try again." });
+    return;
+  }
+  if (keysMade.size > 10000) keysMade.clear();
+  keysMade.set(who, [...recent, Date.now()]);
+  next();
+};
+
+router.get("/v1/agent/keys/options", (_req, res) => {
+  res.json(keyOptions());
+});
+
+router.post("/v1/agent/keys", requireUser, keyLimit,
+  pairing(req => createKey(owner(req), { name: req.body?.name, grants: req.body?.grants }), 201));
 
 // Pairing, agent side. Claiming needs no sign-in, so wrong codes are limited per address.
 const CLAIM_WINDOW_MS = 10 * 60 * 1000;

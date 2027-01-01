@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import { query, withTransaction } from "../db.js";
 import { APPS, APP_IDS, AgentError, grantsForScopes, scopesForGrants } from "./agent-protocol.js";
-import { snapshotApps } from "./agent-library.js";
+import { mostAccess } from "./agent-library.js";
 import { findClient, isDocumentClient, isLoopback, OAuthError, redirectMatches } from "./oauth-clients.js";
 import { hashToken } from "./passwords.js";
 
@@ -57,14 +57,11 @@ function checkResource(issuer: string, resource: string | undefined) {
   }
 }
 
-/** Changes to the device-only apps would never reach the device, so they are offered read-only. */
-const mostFor = (app: string) => (snapshotApps.includes(app) ? "read" : "write");
-
 /** Apps a client asked for by name, such as "mov.read". Anything else means the person chooses freely. */
 function offered(scope: string | undefined): Record<string, string> {
   const asked = grantsForScopes((scope ?? "").split(" ")) as Record<string, string>;
   const apps = Object.keys(asked).length ? Object.keys(asked) : APP_IDS;
-  return Object.fromEntries(apps.map(app => [app, asked[app] === "read" ? "read" : mostFor(app)]));
+  return Object.fromEntries(apps.map(app => [app, asked[app] === "read" ? "read" : mostAccess(app)]));
 }
 
 export type AuthRequest = {
